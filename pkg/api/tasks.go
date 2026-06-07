@@ -74,6 +74,7 @@ type RequestPMVImport struct {
 	PathPrefix  string `json:"path_prefix"`
 	Limit       int    `json:"limit"`
 	Concurrency int    `json:"concurrency"`
+	SceneID     uint   `json:"scene_id"`
 }
 
 type ResponseBackupBundle struct {
@@ -178,6 +179,10 @@ func (i TaskResource) WebService() *restful.WebService {
 		Metadata(restfulspec.KeyOpenAPITags, tags))
 
 	ws.Route(ws.POST("/pmv-import").To(i.pmvImport).
+		Metadata(restfulspec.KeyOpenAPITags, tags).
+		Writes(tasks.PMVImportResult{}))
+
+	ws.Route(ws.POST("/pmv-redownload").To(i.pmvRedownload).
 		Metadata(restfulspec.KeyOpenAPITags, tags).
 		Writes(tasks.PMVImportResult{}))
 
@@ -314,6 +319,23 @@ func (i TaskResource) pmvImport(req *restful.Request, resp *restful.Response) {
 	result, statusCode, err := tasks.ImportPMVHavenVideo(tasks.PMVImportRequest{
 		URL:        r.URL,
 		PathPrefix: strings.TrimSpace(r.PathPrefix),
+	})
+	if err != nil {
+		APIError(req, resp, statusCode, err)
+		return
+	}
+	resp.WriteHeaderAndEntity(statusCode, result)
+}
+
+func (i TaskResource) pmvRedownload(req *restful.Request, resp *restful.Response) {
+	var r RequestPMVImport
+	if err := req.ReadEntity(&r); err != nil {
+		APIError(req, resp, http.StatusBadRequest, err)
+		return
+	}
+
+	result, statusCode, err := tasks.RedownloadPMVHavenScene(tasks.PMVImportRequest{
+		SceneID: r.SceneID,
 	})
 	if err != nil {
 		APIError(req, resp, statusCode, err)

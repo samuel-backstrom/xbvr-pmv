@@ -7,6 +7,17 @@
            @mouseover="preview = true"
            @mouseleave="preview = false">
         <video v-if="preview && item.has_preview" :src="`/api/dms/preview/${item.scene_id}`" autoplay loop></video>
+        <b-button v-if="hasPMVHavenURL"
+          class="pmvhaven-redownload"
+          size="is-small"
+          type="is-warning"
+          :loading="redownloading"
+          :disabled="redownloading"
+          :title="redownloaded ? 'PMVHaven video redownloaded' : 'Redownload video from PMVHaven'"
+          @click.stop.prevent="redownloadPMVHavenVideo">
+          <b-icon pack="mdi" :icon="redownloaded ? 'check' : 'download'" size="is-small"/>
+          <span>{{ redownloading ? 'Downloading' : redownloaded ? 'Done' : 'PMVHaven' }}</span>
+        </b-button>
         <div class="overlay align-bottom-left">
           <div style="padding: 5px">
             <b-tag v-if="item.is_watched && !this.$store.state.optionsWeb.web.sceneWatched">
@@ -109,9 +120,16 @@ export default {
       parseISO,
       alternateSources: [],
       stashLinkExists: false,
+      redownloading: false,
+      redownloaded: false,
     }
   },
   computed: {
+    hasPMVHavenURL () {
+      return [this.item.scene_url, this.item.members_url].some(url => {
+        return typeof url === 'string' && url.toLowerCase().includes('pmvhaven.com')
+      })
+    },
     videoFilesCount () {
       if (this.item.file == null) { return 0 }
       let count = 0
@@ -237,6 +255,28 @@ export default {
     getHeatmapURL (fileId) {
       return `/api/dms/heatmap/${fileId}`
     },
+    async redownloadPMVHavenVideo () {
+      if (this.redownloading) {
+        return
+      }
+
+      this.redownloading = true
+      this.redownloaded = false
+      try {
+        await ky.post('/api/task/pmv-redownload', {
+          timeout: false,
+          json: { scene_id: this.item.id }
+        }).json()
+        this.redownloaded = true
+        this.$buefy.toast.open({ message: 'PMVHaven video redownloaded', type: 'is-success', duration: 3000 })
+        setTimeout(() => { this.redownloaded = false }, 2500)
+      } catch (error) {
+        const message = error && error.message ? error.message : 'unknown error'
+        this.$buefy.toast.open({ message: `PMVHaven redownload failed: ${message}`, type: 'is-danger', duration: 7000 })
+      } finally {
+        this.redownloading = false
+      }
+    },
     getFunscripts (showAll) {
       if (showAll) {
         return this.item.file !== null && this.item.file.filter(a => a.type === 'script' && a.has_heatmap);
@@ -330,6 +370,15 @@ export default {
 
   .tag {
     margin-left: 0.2em;
+    backdrop-filter: blur(4px);
+  }
+
+  .pmvhaven-redownload {
+    position: absolute;
+    left: 8px;
+    top: 8px;
+    z-index: 5;
+    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35);
     backdrop-filter: blur(4px);
   }
 

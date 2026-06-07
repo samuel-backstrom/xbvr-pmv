@@ -1,10 +1,12 @@
 package tasks
 
 import (
+	"bytes"
 	"fmt"
 	"io"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -32,6 +34,7 @@ type PMVImportRequest struct {
 	PathPrefix  string `json:"path_prefix,omitempty"`
 	Limit       int    `json:"limit,omitempty"`
 	Concurrency int    `json:"concurrency,omitempty"`
+	SceneID     uint   `json:"scene_id,omitempty"`
 }
 
 type PMVImportResult struct {
@@ -86,6 +89,86 @@ func ImportPMVHavenVideo(req PMVImportRequest) (*PMVImportResult, int, error) {
 	}
 
 	return importSinglePMVHavenVideo(sceneURL, runtime)
+}
+
+func RedownloadPMVHavenScene(req PMVImportRequest) (*PMVImportResult, int, error) {
+	if req.SceneID == 0 {
+		return nil, http.StatusBadRequest, fmt.Errorf("scene_id is required")
+	}
+
+	db, _ := models.GetDB()
+	defer db.Close()
+
+	var scene models.Scene
+	if err := db.Preload("Files").Where("id = ?", req.SceneID).First(&scene).Error; err != nil {
+		if err == gorm.ErrRecordNotFound {
+			return nil, http.StatusNotFound, fmt.Errorf("scene not found")
+		}
+		return nil, http.StatusInternalServerError, err
+	}
+
+	sourceURL := pmvSceneSourceURL(scene)
+	if sourceURL == "" {
+		return nil, http.StatusBadRequest, fmt.Errorf("scene does not have a PMVHaven URL")
+	}
+
+	tlog := log.WithField("task", "pmv-redownload").WithField("scene_id", scene.ID).WithField("url", sourceURL)
+	videoMeta, err := scrape.FetchPMVHavenVideoMetadata(sourceURL)
+	if err != nil {
+		return nil, http.StatusBadGateway, err
+	}
+
+	destPath, volumeID, err := resolvePMVRedownloadDestination(db, scene, videoMeta)
+	if err != nil {
+		return nil, http.StatusBadRequest, err
+	}
+	if err := os.MkdirAll(filepath.Dir(destPath), 0o755); err != nil {
+		return nil, http.StatusInternalServerError, err
+	}
+
+	tlog.Infof("redownloading media_url=%q dest=%q", videoMeta.MediaURL, destPath)
+	if err := downloadPMVVideoFile(videoMeta.MediaURL, destPath); err != nil {
+		return nil, http.StatusBadGateway, err
+	}
+
+	videoFile, err := scanLocalVideoFile(destPath, volumeID)
+	if err != nil {
+		return nil, http.StatusInternalServerError, err
+	}
+	videoFile.SceneID = scene.ID
+	if err := videoFile.Save(); err != nil {
+		return nil, http.StatusInternalServerError, err
+	}
+
+	if canonicalURL := strings.TrimSpace(videoMeta.SceneURL); canonicalURL != "" {
+		updates := map[string]interface{}{}
+		if scene.SceneURL != canonicalURL {
+			updates["scene_url"] = canonicalURL
+		}
+		if scene.MemberURL != canonicalURL {
+			updates["member_url"] = canonicalURL
+		}
+		if len(updates) > 0 {
+			if err := db.Model(&scene).Updates(updates).Error; err != nil {
+				return nil, http.StatusInternalServerError, err
+			}
+			scene.SceneURL = canonicalURL
+			scene.MemberURL = canonicalURL
+		}
+	}
+
+	scene.UpdateStatus()
+	IndexScenes(&[]models.Scene{scene})
+
+	return &PMVImportResult{
+		URL:            sourceURL,
+		SceneURL:       videoMeta.SceneURL,
+		MediaURL:       videoMeta.MediaURL,
+		DownloadedPath: destPath,
+		FileID:         videoFile.ID,
+		SceneID:        scene.SceneID,
+		Message:        "PMVHaven video redownloaded",
+	}, http.StatusOK, nil
 }
 
 func ImportPMVHavenList(req PMVImportRequest) (*PMVImportBatchResult, int, error) {
@@ -394,7 +477,35 @@ func resolvePMVImportDestination(db *gorm.DB, pathPrefix string) (models.Volume,
 	return models.Volume{}, "", fmt.Errorf("path_prefix %q does not belong to a configured local volume", pathPrefix)
 }
 
+func resolvePMVRedownloadDestination(db *gorm.DB, scene models.Scene, videoMeta scrape.PMVHavenVideoMetadata) (string, uint, error) {
+	files, err := scene.GetVideoFilesSorted("created_time DESC")
+	if err != nil {
+		return "", 0, err
+	}
+	for _, file := range files {
+		path := strings.TrimSpace(file.GetPath())
+		if path == "" {
+			continue
+		}
+		return path, file.VolumeID, nil
+	}
+
+	volume, destination, err := resolvePMVImportDestination(db, "")
+	if err != nil {
+		return "", 0, err
+	}
+	filename := strings.TrimSpace(videoMeta.Filename)
+	if filename == "" {
+		return "", 0, fmt.Errorf("could not determine filename from PMVHaven metadata")
+	}
+	return filepath.Join(destination, filepath.Base(filename)), volume.ID, nil
+}
+
 func downloadPMVVideoFile(sourceURL, destPath string) error {
+	if strings.HasSuffix(strings.ToLower(strings.TrimSpace(sourceURL)), ".m3u8") {
+		return downloadPMVHLSVideoFile(sourceURL, destPath)
+	}
+
 	resp, err := http.Get(sourceURL)
 	if err != nil {
 		return err
@@ -420,7 +531,61 @@ func downloadPMVVideoFile(sourceURL, destPath string) error {
 		_ = os.Remove(tmpPath)
 		return err
 	}
-	return os.Rename(tmpPath, destPath)
+	return replaceFile(tmpPath, destPath)
+}
+
+func downloadPMVHLSVideoFile(sourceURL, destPath string) error {
+	tmpPath := destPath + ".part"
+	_ = os.Remove(tmpPath)
+
+	ffmpegBin := resolvePMVHLSFFmpegBin()
+
+	args := []string{
+		"-y",
+		"-hide_banner",
+		"-loglevel", "error",
+		"-headers", "User-Agent: Mozilla/5.0\r\n",
+		"-i", sourceURL,
+		"-c", "copy",
+		"-bsf:a", "aac_adtstoasc",
+		"-f", "mp4",
+		tmpPath,
+	}
+	cmd := buildCmd(ffmpegBin, args...)
+
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		_ = os.Remove(tmpPath)
+		msg := strings.TrimSpace(stderr.String())
+		if msg != "" {
+			return fmt.Errorf("hls download failed: %w: %s", err, msg)
+		}
+		return fmt.Errorf("hls download failed: %w", err)
+	}
+	return replaceFile(tmpPath, destPath)
+}
+
+func resolvePMVHLSFFmpegBin() string {
+	if systemFFmpeg, err := exec.LookPath("ffmpeg"); err == nil && strings.TrimSpace(systemFFmpeg) != "" {
+		return systemFFmpeg
+	}
+
+	ffmpegBin := GetBinPath("ffmpeg")
+	if _, err := os.Stat(ffmpegBin); err == nil {
+		return ffmpegBin
+	}
+	return "ffmpeg"
+}
+
+func replaceFile(tmpPath, destPath string) error {
+	if err := os.Rename(tmpPath, destPath); err != nil {
+		if removeErr := os.Remove(destPath); removeErr == nil {
+			return os.Rename(tmpPath, destPath)
+		}
+		return err
+	}
+	return nil
 }
 
 func scanLocalVideoFile(path string, volID uint) (models.File, error) {

@@ -1,15 +1,39 @@
-import { Star, Clock, Scroll, Eye, Heart } from 'lucide-react'
+import { useState } from 'react'
+import { Star, Clock, Scroll, Eye, Download, Loader2 } from 'lucide-react'
 import { useAppStore } from '../store'
-import { imageUrl, type Scene } from '../api/client'
+import { imageUrl, redownloadPMVScene, type Scene } from '../api/client'
 import { format, parseISO } from 'date-fns'
 
 export default function SceneCard({ scene }: { scene: Scene }) {
   const openDetail = useAppStore((s) => s.openSceneDetail)
+  const [redownloading, setRedownloading] = useState(false)
+  const [redownloaded, setRedownloaded] = useState(false)
 
   const scriptCount = scene.file?.filter(f => f.type === 'script').length || 0
   const releaseDate = scene.release_date && scene.release_date !== '0001-01-01T00:00:00Z'
     ? format(parseISO(scene.release_date), 'yyyy-MM-dd')
     : null
+  const pmvURL = [scene.scene_url, scene.members_url].find((url) =>
+    typeof url === 'string' && url.toLowerCase().includes('pmvhaven.com')
+  )
+
+  const handleRedownload = async (event: React.MouseEvent<HTMLButtonElement>) => {
+    event.stopPropagation()
+    if (redownloading) return
+
+    setRedownloading(true)
+    setRedownloaded(false)
+    try {
+      await redownloadPMVScene(scene.id)
+      setRedownloaded(true)
+      window.setTimeout(() => setRedownloaded(false), 2500)
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Unknown error'
+      window.alert(`PMVHaven redownload failed: ${message}`)
+    } finally {
+      setRedownloading(false)
+    }
+  }
 
   return (
     <div
@@ -55,6 +79,24 @@ export default function SceneCard({ scene }: { scene: Scene }) {
           <div className="absolute top-2 right-2">
             <div className="w-2 h-2 rounded-full bg-surface-500" title="Not available" />
           </div>
+        )}
+
+        {pmvURL && (
+          <button
+            type="button"
+            onClick={handleRedownload}
+            disabled={redownloading}
+            title="Redownload video from PMVHaven"
+            className={`absolute top-2 left-2 inline-flex items-center gap-1 rounded-full px-2 py-1 text-[11px] font-medium
+              backdrop-blur-sm transition-colors disabled:cursor-wait
+              ${redownloaded
+                ? 'bg-cyber-teal/85 text-white'
+                : 'bg-black/65 text-surface-100 hover:bg-accent/85 hover:text-white'
+              }`}
+          >
+            {redownloading ? <Loader2 className="w-3 h-3 animate-spin" /> : <Download className="w-3 h-3" />}
+            {redownloading ? 'Downloading' : redownloaded ? 'Done' : 'PMV'}
+          </button>
         )}
       </div>
 

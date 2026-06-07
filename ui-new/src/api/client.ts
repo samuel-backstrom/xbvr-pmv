@@ -384,6 +384,7 @@ export interface PMVImportRequest {
   path_prefix?: string
   limit?: number
   concurrency?: number
+  scene_id?: number
 }
 
 export interface PMVImportResult {
@@ -452,6 +453,13 @@ export function importPMVVideo(req: PMVImportRequest) {
   return request<PMVImportResult>('/api/task/pmv-import', {
     method: 'POST',
     body: JSON.stringify(req),
+  })
+}
+
+export function redownloadPMVScene(sceneId: number) {
+  return request<PMVImportResult>('/api/task/pmv-redownload', {
+    method: 'POST',
+    body: JSON.stringify({ scene_id: sceneId }),
   })
 }
 

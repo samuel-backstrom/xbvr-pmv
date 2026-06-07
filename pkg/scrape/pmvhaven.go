@@ -70,8 +70,8 @@ func FetchPMVHavenVideoMetadata(sceneURL string) (PMVHavenVideoMetadata, error) 
 		return PMVHavenVideoMetadata{}, fmt.Errorf("no downloadable media URL found on PMVHaven page")
 	}
 
-	filename := filepath.Base(mediaURL)
-	if filename == "." || filename == "/" || filename == "" {
+	filename := pmvHavenMediaFilename(mediaURL)
+	if filename == "" {
 		return PMVHavenVideoMetadata{}, fmt.Errorf("could not determine filename from media URL")
 	}
 
@@ -251,6 +251,11 @@ func ParsePMVHavenSceneHTMLForDescription(htmlBody string) string {
 
 func ParsePMVHavenSceneHTMLForMediaURL(htmlBody string) string {
 	if direct := parsePMVHavenSceneJSONLDMediaURL(htmlBody); direct != "" {
+		if isPMVHavenKeyedHLSManifest(direct) {
+			if nuxtDirect := parsePMVHavenSceneNuxtMediaURL(htmlBody); nuxtDirect != "" && !strings.HasSuffix(strings.ToLower(nuxtDirect), ".m3u8") {
+				return nuxtDirect
+			}
+		}
 		return direct
 	}
 	if direct := parsePMVHavenSceneNuxtMediaURL(htmlBody); direct != "" {
@@ -291,6 +296,11 @@ func ParsePMVHavenSceneHTMLForMediaURL(htmlBody string) string {
 		return candidate
 	}
 	return ""
+}
+
+func isPMVHavenKeyedHLSManifest(mediaURL string) bool {
+	lower := strings.ToLower(strings.TrimSpace(mediaURL))
+	return strings.HasSuffix(lower, "/master.m3u8") && !strings.Contains(lower, ".mp4/master.m3u8")
 }
 
 func ParsePMVHavenSceneHTMLForFunscriptURL(htmlBody string) string {
@@ -507,12 +517,8 @@ func normalizePMVHavenMediaURL(raw string) string {
 		return ""
 	}
 
-	if strings.Contains(strings.ToLower(raw), ".mp4/master.m3u8") {
-		raw = raw[:strings.Index(strings.ToLower(raw), ".mp4/master.m3u8")+4]
-	}
-
 	lower := strings.ToLower(raw)
-	if !strings.HasSuffix(lower, ".mp4") {
+	if !strings.HasSuffix(lower, ".mp4") && !strings.HasSuffix(lower, ".m3u8") {
 		return ""
 	}
 	if strings.Contains(lower, "_preview.mp4") {
@@ -522,6 +528,31 @@ func normalizePMVHavenMediaURL(raw string) string {
 		return ""
 	}
 	return raw
+}
+
+func pmvHavenMediaFilename(mediaURL string) string {
+	mediaURL = strings.TrimSpace(mediaURL)
+	if mediaURL == "" {
+		return ""
+	}
+	if u, err := url.Parse(mediaURL); err == nil {
+		p := strings.TrimSpace(u.Path)
+		if strings.HasSuffix(strings.ToLower(p), ".mp4/master.m3u8") {
+			name := path.Base(path.Dir(p))
+			if name != "." && name != "/" && name != "" {
+				return name
+			}
+		}
+		name := path.Base(p)
+		if name != "." && name != "/" && name != "" {
+			return name
+		}
+	}
+	name := filepath.Base(mediaURL)
+	if name == "." || name == "/" {
+		return ""
+	}
+	return name
 }
 
 func normalizePMVHavenFunscriptURL(raw string) string {

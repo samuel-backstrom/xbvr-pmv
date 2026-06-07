@@ -254,7 +254,7 @@ func TestParsePMVHavenSceneHTMLForFunscriptURL(t *testing.T) {
 	}
 }
 
-func TestParsePMVHavenSceneHTMLForMediaURL_PrefersDirectMP4OverHLS(t *testing.T) {
+func TestParsePMVHavenSceneHTMLForMediaURL_KeepsHLSWhenCurrentVideoOnlyHasManifest(t *testing.T) {
 	html := `
 	<html><body>
 	  <script type="application/ld+json">
@@ -270,7 +270,7 @@ func TestParsePMVHavenSceneHTMLForMediaURL_PrefersDirectMP4OverHLS(t *testing.T)
 	</body></html>`
 
 	got := ParsePMVHavenSceneHTMLForMediaURL(html)
-	want := "https://video.pmvhaven.com/videos/1772497845951_95tp2e1hqpv_0302_55_5_RIGHT_ONLY_auto_subject_v1.8.6_LRF_Full_SBS.mp4"
+	want := "https://video.pmvhaven.com/videos/1772497845951_95tp2e1hqpv_0302_55_5_RIGHT_ONLY_auto_subject_v1.8.6_LRF_Full_SBS.mp4/master.m3u8"
 	if got != want {
 		t.Fatalf("expected %q, got %q", want, got)
 	}
@@ -297,7 +297,35 @@ func TestParsePMVHavenSceneHTMLForMediaURL_PrefersCurrentVideoObjectOverRelatedV
 	</body></html>`
 
 	got := ParsePMVHavenSceneHTMLForMediaURL(html)
-	want := "https://video.pmvhaven.com/videos/Fuckyou2wice_-_The_Ten_Commandments_of_Gooning_Goonology_-_A_Gooning_Religion_Gooning_Encouragement_and_JOI.mp4"
+	want := "https://video.pmvhaven.com/videos/Fuckyou2wice_-_The_Ten_Commandments_of_Gooning_Goonology_-_A_Gooning_Religion_Gooning_Encouragement_and_JOI.mp4/master.m3u8"
+	if got != want {
+		t.Fatalf("expected %q, got %q", want, got)
+	}
+}
+
+func TestPMVHavenMediaFilename_HLSManifestUnderMP4Path(t *testing.T) {
+	got := pmvHavenMediaFilename("https://video.pmvhaven.com/videos/1778101097906_ka7ws656rc_PINK_DIAMOND_by_MrCandyMan_-_World_PMV_Games_2026.mp4/master.m3u8")
+	want := "1778101097906_ka7ws656rc_PINK_DIAMOND_by_MrCandyMan_-_World_PMV_Games_2026.mp4"
+	if got != want {
+		t.Fatalf("expected %q, got %q", want, got)
+	}
+}
+
+func TestParsePMVHavenSceneHTMLForMediaURL_PinkDiamondHLSManifest(t *testing.T) {
+	html := `
+	<html><body>
+	  <script type="application/ld+json">
+	  {
+	    "@context": "https://schema.org",
+	    "@type": "VideoObject",
+	    "name": "PINK DIAMOND by MrCandyMan - World PMV Games 2026",
+	    "contentUrl": "https://video.pmvhaven.com/videos/1778101097906_ka7ws656rc_PINK_DIAMOND_by_MrCandyMan_-_World_PMV_Games_2026.mp4/master.m3u8"
+	  }
+	  </script>
+	</body></html>`
+
+	got := ParsePMVHavenSceneHTMLForMediaURL(html)
+	want := "https://video.pmvhaven.com/videos/1778101097906_ka7ws656rc_PINK_DIAMOND_by_MrCandyMan_-_World_PMV_Games_2026.mp4/master.m3u8"
 	if got != want {
 		t.Fatalf("expected %q, got %q", want, got)
 	}
