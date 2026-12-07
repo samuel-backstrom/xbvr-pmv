@@ -174,7 +174,7 @@ export default function PMV() {
   const [refreshExisting, setRefreshExisting] = useState(false)
   const [matchLimit, setMatchLimit] = useState<number | null>(20)
   const [concurrency, setConcurrency] = useState<number | null>(10)
-  const [pathPrefix, setPathPrefix] = useState('/mnt/g/Videos')
+  const [pathPrefixOverride, setPathPrefix] = useState<string>()
   const [volumeId, setVolumeId] = useState<number | null>(0)
   const [updateTitle, setUpdateTitle] = useState(true)
   const [updateStudio, setUpdateStudio] = useState(true)
@@ -196,6 +196,8 @@ export default function PMV() {
   const [lastBatch, setLastBatch] = useState<PMVImportBatchResult | null>(null)
   const [lastSingle, setLastSingle] = useState<PMVImportResult | null>(null)
   const [volumes, setVolumes] = useState<Volume[]>([])
+  const defaultVolume = volumes.find((volume) => volume.type === 'local' && volume.path)
+  const pathPrefix = pathPrefixOverride ?? defaultVolume?.path ?? ''
 
   const feedRef = useRef<HTMLDivElement>(null)
 
@@ -310,7 +312,7 @@ export default function PMV() {
         meta: [
           { label: 'imported', value: result.imported },
           { label: 'skipped', value: result.skipped_existing },
-          { label: 'funscripts', value: result.funscripts_downloaded },
+          { label: 'funscripts', value: result.funscripts_downloaded ?? result.funscripts_imported ?? 0 },
           { label: 'errors', value: result.errors },
         ],
       })
@@ -830,7 +832,7 @@ function BatchResultCard({ result }: { result: PMVImportBatchResult }) {
   const stats = [
     { label: 'Imported', value: result.imported, tone: 'cyber-teal' },
     { label: 'Skipped', value: result.skipped_existing, tone: 'cyber-amber' },
-    { label: 'Funscripts', value: result.funscripts_downloaded, tone: 'cyber-pink' },
+    { label: 'Funscripts', value: result.funscripts_downloaded ?? result.funscripts_imported ?? 0, tone: 'cyber-pink' },
     { label: 'Errors', value: result.errors, tone: 'cyber-red' },
   ]
 

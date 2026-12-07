@@ -55,14 +55,15 @@ type PMVImportBatchItem struct {
 }
 
 type PMVImportBatchResult struct {
-	ListURL         string               `json:"list_url"`
-	Requested       int                  `json:"requested"`
-	Queued          int                  `json:"queued"`
-	Imported        int                  `json:"imported"`
-	SkippedExisting int                  `json:"skipped_existing"`
-	Funscripts      int                  `json:"funscripts_downloaded"`
-	Errors          int                  `json:"errors"`
-	Results         []PMVImportBatchItem `json:"results"`
+	ListURL            string               `json:"list_url"`
+	Requested          int                  `json:"requested"`
+	Queued             int                  `json:"queued"`
+	Imported           int                  `json:"imported"`
+	SkippedExisting    int                  `json:"skipped_existing"`
+	Funscripts         int                  `json:"funscripts_downloaded"`
+	FunscriptsImported int                  `json:"funscripts_imported"`
+	Errors             int                  `json:"errors"`
+	Results            []PMVImportBatchItem `json:"results"`
 }
 
 type pmvImportRuntime struct {
@@ -267,6 +268,7 @@ func ImportPMVHavenList(req PMVImportRequest) (*PMVImportBatchResult, int, error
 		}
 	}
 
+	batch.FunscriptsImported = batch.Funscripts
 	return batch, http.StatusOK, nil
 }
 

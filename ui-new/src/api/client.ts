@@ -806,7 +806,8 @@ export interface PMVImportBatchResult {
   queued: number
   imported: number
   skipped_existing: number
-  funscripts_downloaded: number
+  funscripts_downloaded?: number
+  funscripts_imported?: number
   errors: number
   results: PMVImportBatchItem[]
 }
