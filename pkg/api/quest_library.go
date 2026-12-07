@@ -105,8 +105,9 @@ func (i questLibraryResource) catalog(req *restful.Request, resp *restful.Respon
 		return
 	}
 	defer db.Close()
+	hidden := req.QueryParameter("hidden") == "true"
 	var scenes []models.Scene
-	query := db.Select("id, title, cover_url, duration").Where("is_hidden = ?", false)
+	query := db.Select("id, title, cover_url, duration").Where("is_hidden = ?", hidden)
 	if term := strings.TrimSpace(req.QueryParameter("q")); term != "" {
 		query = query.Scopes(questSceneSearch(term))
 	}

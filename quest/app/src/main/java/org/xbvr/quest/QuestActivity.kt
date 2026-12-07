@@ -53,6 +53,7 @@ import kotlin.math.atan2
 internal enum class CatalogDestination(val title: String, val emptyMessage: String) {
     ALL_SCENES("All Scenes", "There are no scenes in this catalog."),
     SEARCH("Search", "No scenes match your search."),
+    HIDDEN("Hidden", "There are no hidden scenes."),
 }
 
 class QuestActivity : AppSystemActivity() {
@@ -90,6 +91,7 @@ class QuestActivity : AppSystemActivity() {
         val offset: Int = 0,
         val previousOffsets: List<Int> = emptyList(),
         val page: CatalogPage? = null,
+        val ordinaryCatalog: CatalogLocation? = null,
         val query: String = "",
     )
 
@@ -209,7 +211,7 @@ class QuestActivity : AppSystemActivity() {
         browseJob?.cancel()
         libraryView = LibraryView.HOME
         libraryPanel?.home(
-            destinations = CatalogDestination.entries.map { destination ->
+            destinations = CatalogDestination.entries.filter { it != CatalogDestination.HIDDEN }.map { destination ->
                 destination.title to { openCatalog(destination) }
             },
             settings = ::showConnection,
@@ -239,7 +241,14 @@ class QuestActivity : AppSystemActivity() {
         if (location.page != null || (location.destination == CatalogDestination.SEARCH && location.query.isEmpty())) return
 
         browseJob = scope.launch {
-            val page = fetch { api.catalog(offset = location.offset, limit = PAGE_SIZE, query = location.query) }
+            val page = fetch {
+                api.catalog(
+                    offset = location.offset,
+                    limit = PAGE_SIZE,
+                    hidden = location.destination == CatalogDestination.HIDDEN,
+                    query = location.query,
+                )
+            }
             page.fold(
                 onSuccess = {
                     catalog = location.copy(page = it)
@@ -267,13 +276,25 @@ class QuestActivity : AppSystemActivity() {
                 renderCatalog()
             }
         }
+        val catalogAction: Pair<String, () -> Unit>? = when {
+            location.ordinaryCatalog != null -> "Back to All Scenes" to {
+                catalog = location.ordinaryCatalog
+                renderCatalog()
+            }
+            location.destination == CatalogDestination.ALL_SCENES -> "Hidden" to {
+                catalog = CatalogLocation(CatalogDestination.HIDDEN, ordinaryCatalog = location)
+                renderCatalog()
+            }
+            else -> null
+        }
         panel.catalogPage(
             title = location.destination.title,
             pageNumber = location.previousOffsets.size + 1,
             hasScenes = page?.scenes?.isNotEmpty() == true,
-            home = ::showHome,
+            home = if (location.ordinaryCatalog == null) ::showHome else null,
             previous = previous,
             next = next,
+            catalogAction = catalogAction,
             search = if (search) LibraryPanel.SearchInput(searchDraft, { searchDraft = it }, ::submitSearch) else null,
         )
         when {
