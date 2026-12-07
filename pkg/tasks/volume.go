@@ -70,7 +70,10 @@ func RescanVolumes(id int) {
 		var extrefs []models.ExternalReference
 
 		tlog.Infof("Matching Scenes to known filenames")
-		db.Model(&models.File{}).Where("files.scene_id = 0").Find(&files)
+		if err := models.UnmatchedFilesForAutoMatch(db).Find(&files).Error; err != nil {
+			tlog.Errorf("Could not load unmatched files: %v", err)
+			return
+		}
 
 		escape := func(s string) string {
 			var buffer bytes.Buffer
@@ -79,6 +82,7 @@ func RescanVolumes(id int) {
 		}
 
 		for i := range files {
+			matchedViaAlternate := false
 			unescapedFilename := path.Base(files[i].Filename)
 			filename := escape(unescapedFilename)
 			filename2 := strings.Replace(filename, ".funscript", ".mp4", -1)
@@ -97,26 +101,26 @@ func RescanVolumes(id int) {
 					if len(extrefs[0].XbvrLinks) == 1 {
 						// the scene id will be the Internal DB Id from the associated link
 						var scene models.Scene
-						scene.GetIfExistByPK(extrefs[0].XbvrLinks[0].InternalDbId)
-						// Add File to the list of Scene filenames
-						var pfTxt []string
-						err = json.Unmarshal([]byte(scene.FilenamesArr), &pfTxt)
-						if err != nil {
+						if err := scene.GetIfExistByPK(extrefs[0].XbvrLinks[0].InternalDbId); err != nil {
 							continue
 						}
-						pfTxt = append(pfTxt, files[i].Filename)
-						tmp, err := json.Marshal(pfTxt)
-						if err == nil {
-							scene.FilenamesArr = string(tmp)
-						}
-						scene.Save()
 						scenes = append(scenes, scene)
+						matchedViaAlternate = true
 					}
 				}
 			}
 			if len(scenes) == 1 {
-				files[i].SceneID = scenes[0].ID
-				files[i].Save()
+				linked, err := files[i].LinkAutomatically(db, scenes[0].ID)
+				if err != nil {
+					tlog.Errorf("Could not link %s: %v", unescapedFilename, err)
+				}
+				if !linked {
+					continue
+				}
+				if matchedViaAlternate {
+					appendSceneFilename(&scenes[0], files[i].Filename)
+					scenes[0].Save()
+				}
 				scenes[0].UpdateStatus()
 			} else {
 				if config.Config.Storage.MatchOhash && config.Config.Advanced.StashApiKey != "" {
@@ -142,10 +146,17 @@ func RescanVolumes(id int) {
 							var externalRefLink models.ExternalReferenceLink
 							db.Where(&models.ExternalReferenceLink{ExternalSource: "stashdb scene", ExternalId: match.ID}).First(&externalRefLink)
 							if externalRefLink.ID != 0 {
-								files[i].SceneID = externalRefLink.InternalDbId
-								files[i].Save()
+								linked, err := files[i].LinkAutomatically(db, externalRefLink.InternalDbId)
+								if err != nil {
+									tlog.Errorf("Could not link %s by hash: %v", unescapedFilename, err)
+								}
+								if !linked {
+									continue
+								}
 								var scene models.Scene
-								scene.GetIfExistByPK(externalRefLink.InternalDbId)
+								if err := scene.GetIfExistByPK(externalRefLink.InternalDbId); err != nil {
+									continue
+								}
 
 								// add filename tyo the array
 								var pfTxt []string
@@ -158,6 +169,7 @@ func RescanVolumes(id int) {
 
 								scene.UpdateStatus()
 								log.Infof("File %s matched to Scene %s matched using stashdb hash %s", path.Base(files[i].Filename), scene.SceneID, hash)
+								break
 							}
 						}
 					}
@@ -234,7 +246,7 @@ func scanLocalVolume(vol models.Volume, db *gorm.DB, tlog *logrus.Entry) {
 					}
 				}
 
-				if !strings.HasPrefix(filepath.Base(path), ".") && (filepath.Ext(path) == ".funscript" || strings.ToLower(filepath.Ext(path)) == ".cmscript") {
+				if !strings.HasPrefix(filepath.Base(path), ".") && (strings.ToLower(filepath.Ext(path)) == ".funscript" || strings.ToLower(filepath.Ext(path)) == ".cmscript" || strings.ToLower(filepath.Ext(path)) == ".txt") {
 					scriptProcList = append(scriptProcList, path)
 				}
 				if !strings.HasPrefix(filepath.Base(path), ".") && filepath.Ext(path) == ".hsp" {
@@ -339,7 +351,7 @@ func scanLocalVolume(vol models.Volume, db *gorm.DB, tlog *logrus.Entry) {
 				}
 			}
 
-			err = fl.Save()
+			err = db.Omit("scene_id", "auto_match_disabled").Save(&fl).Error
 			if err != nil {
 				tlog.Errorf("New file %s, but got error %s", path, err)
 			}

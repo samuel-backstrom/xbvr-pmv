@@ -11,6 +11,11 @@ export interface LogEntry {
 
 type LogConnectionStatus = 'connecting' | 'connected' | 'disconnected'
 type TaskKind = 'scrape' | 'rescan'
+export type RailMode = 'desktop' | 'tv'
+const railModeKey = 'xbvr-rail-mode'
+function savedRailMode(): RailMode {
+  try { return localStorage.getItem(railModeKey) === 'tv' ? 'tv' : 'desktop' } catch { return 'desktop' }
+}
 
 interface AppState {
   // Command palette
@@ -22,6 +27,8 @@ interface AppState {
   selectedScene: Scene | null
   openSceneDetail: (scene: Scene) => void
   closeSceneDetail: () => void
+  sceneNavigation: Scene[]
+  setSceneNavigation: (scenes: Scene[]) => void
 
   // Actor detail modal
   selectedActor: Actor | null
@@ -30,9 +37,13 @@ interface AppState {
 
   // List invalidation
   sceneListRevision: number
+  lastChangedSceneId: number | null
   actorListRevision: number
-  bumpSceneListRevision: () => void
+  bumpSceneListRevision: (sceneId?: number | null) => void
   bumpActorListRevision: () => void
+
+  railMode: RailMode
+  setRailMode: (mode: RailMode) => void
 
   // Sidebar
   sidebarCollapsed: boolean
@@ -62,12 +73,15 @@ interface AppState {
   lastRescanMessage: LogEntry | null
   runningScrapers: string[]
   storageRevision: number
+  previewTestFn: string
   setTaskLock: (task: TaskKind, locked: boolean) => void
   setLastTaskMessage: (task: TaskKind, entry: LogEntry) => void
   addRunningScraper: (scraperId: string) => void
   removeRunningScraper: (scraperId: string) => void
   clearRunningScrapers: () => void
   bumpStorageRevision: () => void
+  setPreviewTestFn: (previewFn: string) => void
+  clearPreviewTestFn: () => void
 }
 
 export const useAppStore = create<AppState>((set) => ({
@@ -78,17 +92,29 @@ export const useAppStore = create<AppState>((set) => ({
   selectedScene: null,
   openSceneDetail: (scene) => set({ selectedScene: scene }),
   closeSceneDetail: () => set({ selectedScene: null }),
+  sceneNavigation: [],
+  setSceneNavigation: (scenes) => set({ sceneNavigation: scenes }),
 
   selectedActor: null,
   openActorDetail: (actor) => set({ selectedActor: actor }),
   closeActorDetail: () => set({ selectedActor: null }),
 
   sceneListRevision: 0,
+  lastChangedSceneId: null,
   actorListRevision: 0,
-  bumpSceneListRevision: () =>
-    set((state) => ({ sceneListRevision: state.sceneListRevision + 1 })),
+  bumpSceneListRevision: (sceneId = null) =>
+    set((state) => ({
+      sceneListRevision: state.sceneListRevision + 1,
+      lastChangedSceneId: sceneId,
+    })),
   bumpActorListRevision: () =>
     set((state) => ({ actorListRevision: state.actorListRevision + 1 })),
+
+  railMode: savedRailMode(),
+  setRailMode: (mode) => {
+    try { localStorage.setItem(railModeKey, mode) } catch { /* Keep the preference for this visit. */ }
+    set({ railMode: mode })
+  },
 
   sidebarCollapsed: false,
   toggleSidebar: () => set((s) => ({ sidebarCollapsed: !s.sidebarCollapsed })),
@@ -121,6 +147,7 @@ export const useAppStore = create<AppState>((set) => ({
   lastRescanMessage: null,
   runningScrapers: [],
   storageRevision: 0,
+  previewTestFn: '',
   setTaskLock: (task, locked) =>
     set(task === 'scrape' ? { lockScrape: locked } : { lockRescan: locked }),
   setLastTaskMessage: (task, entry) =>
@@ -137,4 +164,6 @@ export const useAppStore = create<AppState>((set) => ({
     })),
   clearRunningScrapers: () => set({ runningScrapers: [] }),
   bumpStorageRevision: () => set((state) => ({ storageRevision: state.storageRevision + 1 })),
+  setPreviewTestFn: (previewFn) => set({ previewTestFn: previewFn }),
+  clearPreviewTestFn: () => set({ previewTestFn: '' }),
 }))

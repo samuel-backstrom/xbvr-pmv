@@ -18,14 +18,20 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:
-          submodules: 'true'
           fetch-depth: 0
 
       - name: Set up QEMU
         uses: docker/setup-qemu-action@v3
 
+      - name: Install Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
       - name: Build UI
-        run:  cd ui && yarn install --ignore-engines && yarn build
+        run: |
+          npm ci --prefix ui-new
+          npm run build --prefix ui-new
 
       - name: Setup release environment
         run: |-

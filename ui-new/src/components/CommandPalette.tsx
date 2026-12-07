@@ -87,9 +87,9 @@ export default function CommandPalette() {
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.95, y: -20 }}
             transition={{ duration: 0.15 }}
-            className="fixed top-[15%] left-1/2 -translate-x-1/2 w-full max-w-2xl z-50"
+            className="fixed inset-0 z-50 flex items-center justify-center p-4"
           >
-            <div className="glass-strong rounded-2xl shadow-2xl shadow-black/40 overflow-hidden">
+            <div className="glass-strong w-full max-w-2xl rounded-2xl shadow-2xl shadow-black/40 overflow-hidden">
               {/* Search input */}
               <div className="flex items-center gap-3 px-5 py-4 border-b border-surface-700/50">
                 <Search className={`w-5 h-5 flex-shrink-0 ${loading ? 'text-accent animate-pulse' : 'text-surface-400'}`} />

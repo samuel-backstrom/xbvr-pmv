@@ -150,7 +150,3 @@ func VirtualTaboo(wg *models.ScrapeWG, updateSite bool, knownScenes []string, ou
 	logScrapeFinished(scraperID, siteID)
 	return nil
 }
-
-func init() {
-	registerScraper("virtualtaboo", "VirtualTaboo", "https://static-src.virtualtaboo.com/img/mobile-logo.png", "virtualtaboo.com", VirtualTaboo)
-}

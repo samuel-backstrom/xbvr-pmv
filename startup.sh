@@ -30,13 +30,13 @@ default_app_dir() {
 APP_DIR="${APP_DIR:-$(default_app_dir)}"
 BIN="${BIN:-$APP_DIR/xbvr-server}"
 PID_FILE="${PID_FILE:-$APP_DIR/xbvr-server.pid}"
-WEB_PORT="${WEB_PORT:-9999}"
+WEB_PORT="${WEB_PORT:-19999}"
 WS_PORT="${WS_PORT:-19998}"
+DMS_PORT="${DMS_PORT:-1338}"
 GO_BUILD_TAGS="${GO_BUILD_TAGS:-json1}"
 
 NO_BUILD=0
 BUILD_UI=1
-UI_VARIANT="new"
 FOREGROUND=0
 
 usage() {
@@ -47,12 +47,11 @@ Options:
   --no-build     Skip go build
   --no-build-ui  Skip UI bundle rebuild before go build
   --build-ui     Force UI bundle rebuild before go build (default)
-  --old-ui       Build and launch the legacy UI on port 19999 instead
   --foreground   Run in foreground (no nohup/background)
   -h, --help     Show this help
 
 Env overrides:
-  APP_DIR, BIN, WEB_PORT, WS_PORT, LOG_FILE, UI_VARIANT
+  APP_DIR, BIN, WEB_PORT, WS_PORT, DMS_PORT, LOG_FILE
 EOF
 }
 
@@ -66,10 +65,6 @@ while [[ $# -gt 0 ]]; do
       ;;
     --build-ui)
       BUILD_UI=1
-      ;;
-    --old-ui)
-      UI_VARIANT="old"
-      WEB_PORT=19999
       ;;
     --foreground)
       FOREGROUND=1
@@ -87,34 +82,10 @@ while [[ $# -gt 0 ]]; do
   shift
 done
 
-if [[ "$UI_VARIANT" == "old" ]]; then
-  WEB_PORT=19999
-fi
-
 LOG_FILE="${LOG_FILE:-/tmp/xbvr-${WEB_PORT}.log}"
 
 mkdir -p "$APP_DIR"
 cd "$SCRIPT_DIR"
-
-run_yarn() {
-  if command -v corepack >/dev/null 2>&1; then
-    corepack yarn "$@"
-    return
-  fi
-
-  if command -v yarn >/dev/null 2>&1; then
-    yarn "$@"
-    return
-  fi
-
-  if command -v npx >/dev/null 2>&1; then
-    npx --yes yarn@1.22.22 "$@"
-    return
-  fi
-
-  echo "[startup] Error: neither corepack nor yarn is available on PATH" >&2
-  exit 1
-}
 
 stop_existing_server() {
   if [[ -f "$PID_FILE" ]]; then
@@ -138,22 +109,51 @@ stop_existing_server() {
   sleep 1
 }
 
-if [[ "$BUILD_UI" -eq 1 ]]; then
-  if [[ "$UI_VARIANT" == "old" ]]; then
-    if [[ ! -x "$SCRIPT_DIR/node_modules/.bin/vue-cli-service" ]]; then
-      echo "[startup] Installing legacy UI dependencies..."
-      run_yarn install --frozen-lockfile
-    fi
-    echo "[startup] Building legacy UI bundle..."
-    run_yarn build:old-ui
-  else
-    if [[ ! -x "$SCRIPT_DIR/ui-new/node_modules/.bin/vite" || ! -x "$SCRIPT_DIR/ui-new/node_modules/.bin/tsc" ]]; then
-      echo "[startup] Installing ui-new dependencies..."
-      npm ci --prefix ui-new
-    fi
-    echo "[startup] Building UI bundle..."
-    run_yarn build
+stop_port_listener() {
+  local port="$1"
+  local pids=()
+
+  if command -v lsof >/dev/null 2>&1; then
+    while IFS= read -r pid; do
+      [[ -n "$pid" ]] && pids+=("$pid")
+    done < <(lsof -tiTCP:"$port" -sTCP:LISTEN 2>/dev/null || true)
+  elif command -v fuser >/dev/null 2>&1; then
+    local pid
+    for pid in $(fuser -n tcp "$port" 2>/dev/null || true); do
+      [[ -n "$pid" ]] && pids+=("$pid")
+    done
   fi
+
+  if [[ "${#pids[@]}" -eq 0 ]]; then
+    return
+  fi
+
+  echo "[startup] Stopping listener(s) on TCP port $port: ${pids[*]}..."
+  kill "${pids[@]}" 2>/dev/null || true
+  sleep 1
+
+  local still_running=()
+  local pid
+  for pid in "${pids[@]}"; do
+    if kill -0 "$pid" 2>/dev/null; then
+      still_running+=("$pid")
+    fi
+  done
+
+  if [[ "${#still_running[@]}" -gt 0 ]]; then
+    echo "[startup] Listener(s) still running on TCP port $port, forcing stop: ${still_running[*]}..."
+    kill -9 "${still_running[@]}" 2>/dev/null || true
+    sleep 1
+  fi
+}
+
+if [[ "$BUILD_UI" -eq 1 ]]; then
+  if [[ ! -x "$SCRIPT_DIR/ui-new/node_modules/.bin/vite" || ! -x "$SCRIPT_DIR/ui-new/node_modules/.bin/tsc" ]]; then
+    echo "[startup] Installing UI dependencies..."
+    npm ci --prefix ui-new
+  fi
+  echo "[startup] Building UI bundle..."
+  npm run build --prefix ui-new
 fi
 
 if [[ "$NO_BUILD" -eq 0 || ! -x "$BIN" ]]; then
@@ -167,6 +167,7 @@ fi
 
 echo "[startup] Checking for an existing server for app_dir=$APP_DIR..."
 stop_existing_server
+stop_port_listener "$DMS_PORT"
 
 CMD=("$BIN" "-app_dir" "$APP_DIR" "-web_port" "$WEB_PORT" "-ws_addr" "0.0.0.0:$WS_PORT")
 

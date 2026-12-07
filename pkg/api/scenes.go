@@ -18,6 +18,7 @@ import (
 	"github.com/mozillazg/go-slugify"
 	"github.com/sirupsen/logrus"
 
+	"github.com/xbapps/xbvr/pkg/common"
 	"github.com/xbapps/xbvr/pkg/config"
 	"github.com/xbapps/xbvr/pkg/models"
 	"github.com/xbapps/xbvr/pkg/scrape"
@@ -27,6 +28,7 @@ import (
 type RequestToggleList struct {
 	SceneID string `json:"scene_id"`
 	List    string `json:"list"`
+	Watched *bool  `json:"watched,omitempty"`
 }
 
 type RequestSceneCuepoint struct {
@@ -84,7 +86,14 @@ type RequestEditSceneDetails struct {
 	Images       string   `json:"images"`
 	CoverURL     string   `json:"cover_url"`
 	IsMultipart  bool     `json:"is_multipart"`
+	IsWatched    *bool    `json:"is_watched"`
 	Duration     string   `json:"duration"`
+	UserNotes    string   `json:"user_notes"`
+	PrivateTags  string   `json:"private_tags"`
+}
+
+type RequestQueueReorder struct {
+	SceneIDs []uint `json:"scene_ids"`
 }
 
 type ResponseGetScenes struct {
@@ -123,6 +132,14 @@ type ResponseGetAlternateSources struct {
 
 type SceneResource struct{}
 
+func publishSceneChanged(scene models.Scene, reason string) {
+	_ = common.PublishWS("state.change.scenes", map[string]interface{}{
+		"id":       scene.ID,
+		"scene_id": scene.SceneID,
+		"reason":   reason,
+	})
+}
+
 func (i SceneResource) WebService() *restful.WebService {
 	tags := []string{"Scene"}
 
@@ -158,6 +175,8 @@ func (i SceneResource) WebService() *restful.WebService {
 	ws.Route(ws.POST("/{scene-id}/cuepoint").To(i.addSceneCuepoint).
 		Metadata(restfulspec.KeyOpenAPITags, tags).
 		Writes(models.Scene{}))
+	ws.Route(ws.POST("/queue/reorder").To(i.reorderQueue).
+		Metadata(restfulspec.KeyOpenAPITags, tags))
 
 	ws.Route(ws.POST("/{scene-id}/handy/transfer").To(i.transferHandyScript).
 		Metadata(restfulspec.KeyOpenAPITags, tags).
@@ -176,6 +195,10 @@ func (i SceneResource) WebService() *restful.WebService {
 		Writes(models.Scene{}))
 
 	ws.Route(ws.POST("/edit/{scene-id}").To(i.editScene).
+		Metadata(restfulspec.KeyOpenAPITags, tags).
+		Writes(models.Scene{}))
+
+	ws.Route(ws.POST("/{scene-id}/reset-progress").To(i.resetSceneProgress).
 		Metadata(restfulspec.KeyOpenAPITags, tags).
 		Writes(models.Scene{}))
 
@@ -539,7 +562,58 @@ func (i SceneResource) getScene(req *restful.Request, resp *restful.Response) {
 		_ = scene.GetIfExistByPK(uint(id))
 	}
 	db.Close()
+	scene.UpdateInProgress()
 
+	resp.WriteHeaderAndEntity(http.StatusOK, scene)
+}
+
+// resetSceneProgress removes all recorded playback for a scene and returns its
+// refreshed state. This makes the scene eligible to be watched from the start.
+func (i SceneResource) resetSceneProgress(req *restful.Request, resp *restful.Response) {
+	sceneID, err := strconv.Atoi(req.PathParameter("scene-id"))
+	if err != nil || sceneID <= 0 {
+		resp.WriteHeader(http.StatusBadRequest)
+		return
+	}
+
+	db, err := models.GetDB()
+	if err != nil {
+		APIError(req, resp, http.StatusInternalServerError, err)
+		return
+	}
+	defer db.Close()
+
+	tx := db.Begin()
+	if tx.Error != nil {
+		APIError(req, resp, http.StatusInternalServerError, tx.Error)
+		return
+	}
+	if err := tx.Where("scene_id = ?", sceneID).Delete(&models.History{}).Error; err != nil {
+		tx.Rollback()
+		APIError(req, resp, http.StatusInternalServerError, err)
+		return
+	}
+	if err := tx.Model(&models.Scene{}).Where("id = ?", sceneID).Updates(map[string]interface{}{
+		"is_watched":       false,
+		"last_opened":      time.Time{},
+		"total_watch_time": 0,
+	}).Error; err != nil {
+		tx.Rollback()
+		APIError(req, resp, http.StatusInternalServerError, err)
+		return
+	}
+	if err := tx.Commit().Error; err != nil {
+		APIError(req, resp, http.StatusInternalServerError, err)
+		return
+	}
+
+	var scene models.Scene
+	if err := scene.GetIfExistByPK(uint(sceneID)); err != nil {
+		APIError(req, resp, http.StatusNotFound, err)
+		return
+	}
+	scene.UpdateInProgress()
+	publishSceneChanged(scene, "progress-reset")
 	resp.WriteHeaderAndEntity(http.StatusOK, scene)
 }
 
@@ -680,10 +754,6 @@ func (i SceneResource) toggleList(req *restful.Request, resp *restful.Response) 
 		return
 	}
 
-	if r.List == "watchlist" {
-		scene.Watchlist = !scene.Watchlist
-	}
-
 	if r.List == "trailerlist" {
 		scene.Trailerlist = !scene.Trailerlist
 	}
@@ -696,10 +766,6 @@ func (i SceneResource) toggleList(req *restful.Request, resp *restful.Response) 
 		scene.NeedsUpdate = !scene.NeedsUpdate
 	}
 
-	if r.List == "watched" {
-		scene.IsWatched = !scene.IsWatched
-	}
-
 	if r.List == "is_hidden" {
 		scene.IsHidden = !scene.IsHidden
 	}
@@ -708,7 +774,60 @@ func (i SceneResource) toggleList(req *restful.Request, resp *restful.Response) 
 		scene.Wishlist = !scene.Wishlist
 	}
 
-	scene.Save()
+	switch r.List {
+	case "watched":
+		watched := !scene.IsWatched
+		if r.Watched != nil {
+			watched = *r.Watched
+		}
+		if err := models.SetSceneWatched(db, scene.ID, watched); err != nil {
+			APIError(req, resp, http.StatusInternalServerError, err)
+			return
+		}
+		if err := scene.GetIfExistByPK(scene.ID); err != nil {
+			APIError(req, resp, http.StatusInternalServerError, err)
+			return
+		}
+		scene.UpdateInProgress()
+	case "watchlist":
+		if err := scene.SetWatchLater(db, !scene.Watchlist); err != nil {
+			APIError(req, resp, http.StatusInternalServerError, err)
+			return
+		}
+	default:
+		scene.Save()
+	}
+	publishSceneChanged(scene, "list")
+	resp.WriteHeaderAndEntity(http.StatusOK, scene)
+}
+
+func (i SceneResource) reorderQueue(req *restful.Request, resp *restful.Response) {
+	var r RequestQueueReorder
+	if err := req.ReadEntity(&r); err != nil {
+		APIError(req, resp, http.StatusBadRequest, err)
+		return
+	}
+
+	db, err := models.GetDB()
+	if err != nil {
+		APIError(req, resp, http.StatusInternalServerError, err)
+		return
+	}
+	defer db.Close()
+
+	tx := db.Begin()
+	for position, id := range r.SceneIDs {
+		if err := tx.Model(&models.Scene{}).Where("id = ? AND watchlist = ?", id, true).Update("queue_position", position+1).Error; err != nil {
+			tx.Rollback()
+			APIError(req, resp, http.StatusInternalServerError, err)
+			return
+		}
+	}
+	if err := tx.Commit().Error; err != nil {
+		APIError(req, resp, http.StatusInternalServerError, err)
+		return
+	}
+	resp.WriteHeader(http.StatusNoContent)
 }
 
 func (i SceneResource) getSearchFields(req *restful.Request, resp *restful.Response) {
@@ -772,6 +891,18 @@ func (i SceneResource) searchSceneIndex(req *restful.Request, resp *restful.Resp
 	db, _ := models.GetDB()
 	defer db.Close()
 	var scenes []models.Scene
+	seenSceneIDs := map[uint]struct{}{}
+
+	addScene := func(scene models.Scene) {
+		if scene.ID == 0 {
+			return
+		}
+		if _, ok := seenSceneIDs[scene.ID]; ok {
+			return
+		}
+		seenSceneIDs[scene.ID] = struct{}{}
+		scenes = append(scenes, scene)
+	}
 
 	if strings.HasPrefix(q, "http") {
 		// if searching for a link, see if it is in the external ref table for scene alternate source
@@ -782,7 +913,7 @@ func (i SceneResource) searchSceneIndex(req *restful.Request, resp *restful.Resp
 		// see if the url matches a scrapped scene
 		scene.GetIfExistURL(q)
 		if scene.ID != 0 {
-			scenes = append(scenes, scene)
+			addScene(scene)
 		}
 	}
 
@@ -806,7 +937,7 @@ func (i SceneResource) searchSceneIndex(req *restful.Request, resp *restful.Resp
 		var scene models.Scene
 		scene.GetIfExistByPK(file.SceneID)
 		if scene.ID != 0 {
-			scenes = append(scenes, scene)
+			addScene(scene)
 		}
 	}
 
@@ -826,13 +957,13 @@ func (i SceneResource) searchSceneIndex(req *restful.Request, resp *restful.Resp
 		// see if the url matches a scrapped scene
 		scene.GetIfExistURL(q)
 		if scene.ID != 0 {
-			scenes = append(scenes, scene)
+			addScene(scene)
 		} else {
 			db.Preload("XbvrLinks").Where("(external_source like 'alternate scene %' or external_source = 'stashdb scene') and external_url = ?", q).First(&extref)
 			for _, link := range extref.XbvrLinks {
 				if link.InternalTable == "scenes" {
 					scene.GetIfExistByPK(link.InternalDbId)
-					scenes = append(scenes, scene)
+					addScene(scene)
 				}
 			}
 		}
@@ -862,7 +993,7 @@ func (i SceneResource) searchSceneIndex(req *restful.Request, resp *restful.Resp
 		}
 
 		scene.Score = v.Score
-		scenes = append(scenes, scene)
+		addScene(scene)
 	}
 
 	resp.WriteHeaderAndEntity(http.StatusOK, ResponseGetScenes{Results: len(scenes), Scenes: scenes})
@@ -956,6 +1087,7 @@ func (i SceneResource) rateScene(req *restful.Request, resp *restful.Response) {
 	if err == nil {
 		scene.StarRating = r.Rating
 		scene.Save()
+		publishSceneChanged(scene, "rating")
 	}
 	db.Close()
 
@@ -964,39 +1096,39 @@ func (i SceneResource) rateScene(req *restful.Request, resp *restful.Response) {
 
 func (i SceneResource) selectScript(req *restful.Request, resp *restful.Response) {
 	sceneId, err := strconv.Atoi(req.PathParameter("scene-id"))
-	if err != nil {
-		log.Error(err)
+	if err != nil || sceneId <= 0 {
+		resp.WriteHeader(http.StatusBadRequest)
 		return
 	}
 
 	var r RequestSelectScript
-	err = req.ReadEntity(&r)
-	if err != nil {
-		log.Error(err)
+	if err := req.ReadEntity(&r); err != nil || r.FileID == 0 {
+		resp.WriteHeader(http.StatusBadRequest)
 		return
 	}
 
 	var scene models.Scene
-	var files []models.File
 	db, _ := models.GetDB()
-	err = scene.GetIfExistByPK(uint(sceneId))
-	if err == nil {
-		files, err = scene.GetScriptFiles()
-		if err == nil {
-			for _, file := range files {
-				if file.ID == r.FileID && !file.IsSelectedScript {
-					file.IsSelectedScript = true
-					file.Save()
-				} else if file.ID != r.FileID && file.IsSelectedScript {
-					file.IsSelectedScript = false
-					file.Save()
-				}
-			}
-		}
-		_ = scene.GetIfExistByPK(uint(sceneId))
+	defer db.Close()
+	if err := scene.GetIfExistByPK(uint(sceneId)); err != nil {
+		resp.WriteHeader(http.StatusNotFound)
+		return
 	}
-	db.Close()
+	if err := models.SelectSceneScript(db, scene.ID, r.FileID); err != nil {
+		if gorm.IsRecordNotFoundError(err) {
+			resp.WriteHeader(http.StatusNotFound)
+		} else {
+			APIError(req, resp, http.StatusInternalServerError, err)
+		}
+		return
+	}
+	if err := scene.GetIfExistByPK(uint(sceneId)); err != nil {
+		APIError(req, resp, http.StatusInternalServerError, err)
+		return
+	}
 
+	scene.UpdateInProgress()
+	publishSceneChanged(scene, "script-selection")
 	resp.WriteHeaderAndEntity(http.StatusOK, scene)
 }
 
@@ -1020,6 +1152,17 @@ func (i SceneResource) editScene(req *restful.Request, resp *restful.Response) {
 	defer db.Close()
 	err = scene.GetIfExistByPK(uint(sceneId))
 	if err == nil {
+		if r.IsWatched != nil && scene.IsWatched != *r.IsWatched {
+			if err := models.SetSceneWatched(db, scene.ID, *r.IsWatched); err != nil {
+				APIError(req, resp, http.StatusInternalServerError, err)
+				return
+			}
+			if err := scene.GetIfExistByPK(scene.ID); err != nil {
+				APIError(req, resp, http.StatusInternalServerError, err)
+				return
+			}
+			models.AddAction(scene.SceneID, "edit", "is_watched", strconv.FormatBool(*r.IsWatched))
+		}
 		if scene.Title != r.Title {
 			scene.Title = r.Title
 			models.AddAction(scene.SceneID, "edit", "title", r.Title)
@@ -1065,6 +1208,12 @@ func (i SceneResource) editScene(req *restful.Request, resp *restful.Response) {
 			scene.Duration, _ = strconv.Atoi(r.Duration)
 			models.AddAction(scene.SceneID, "edit", "duration", r.Duration)
 		}
+		if scene.UserNotes != r.UserNotes {
+			scene.UserNotes = r.UserNotes
+		}
+		if scene.PrivateTags != r.PrivateTags {
+			scene.PrivateTags = r.PrivateTags
+		}
 		ProcessTagChanges(&scene, &r.Tags, db)
 
 		newCast := make([]models.Actor, 0)
@@ -1091,6 +1240,8 @@ func (i SceneResource) editScene(req *restful.Request, resp *restful.Response) {
 		}
 
 		scene.Save()
+		scene.UpdateInProgress()
+		publishSceneChanged(scene, "edit")
 
 		// Update search index with new data
 		scenes := []models.Scene{scene}

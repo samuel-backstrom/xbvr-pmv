@@ -5,11 +5,13 @@ import { useAppStore } from '../store'
 export default function SocketBridge() {
   const addServiceLog = useAppStore((s) => s.addServiceLog)
   const addRunningScraper = useAppStore((s) => s.addRunningScraper)
+  const bumpSceneListRevision = useAppStore((s) => s.bumpSceneListRevision)
   const bumpStorageRevision = useAppStore((s) => s.bumpStorageRevision)
   const clearRunningScrapers = useAppStore((s) => s.clearRunningScrapers)
   const removeRunningScraper = useAppStore((s) => s.removeRunningScraper)
   const setLogConnectionStatus = useAppStore((s) => s.setLogConnectionStatus)
   const setLastTaskMessage = useAppStore((s) => s.setLastTaskMessage)
+  const setPreviewTestFn = useAppStore((s) => s.setPreviewTestFn)
   const setTaskLock = useAppStore((s) => s.setTaskLock)
 
   useEffect(() => {
@@ -84,6 +86,16 @@ export default function SocketBridge() {
       bumpStorageRevision()
     })
 
+    ws.subscribe('state.change.scenes', ({ argsDict }) => {
+      const sceneId = Number(argsDict?.id || 0)
+      bumpSceneListRevision(sceneId > 0 ? sceneId : null)
+    })
+
+    ws.subscribe('options.previews.previewReady', ({ argsDict }) => {
+      const previewFn = String(argsDict?.previewFn || '')
+      if (previewFn) setPreviewTestFn(previewFn)
+    })
+
     return () => {
       setLogConnectionStatus('disconnected')
       ws.disconnect()
@@ -91,11 +103,13 @@ export default function SocketBridge() {
   }, [
     addRunningScraper,
     addServiceLog,
+    bumpSceneListRevision,
     bumpStorageRevision,
     clearRunningScrapers,
     removeRunningScraper,
     setLastTaskMessage,
     setLogConnectionStatus,
+    setPreviewTestFn,
     setTaskLock,
   ])
 

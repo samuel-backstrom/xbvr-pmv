@@ -177,6 +177,9 @@ func getProto(req *restful.Request) string {
 }
 
 func setDeoPlayerHost(req *restful.Request) {
+	if config.Config.Interfaces.DeoVR.RemoteHost != "" {
+		return
+	}
 	deoIP := req.Request.RemoteAddr
 	lastColon := strings.LastIndex(deoIP, ":")
 
@@ -427,11 +430,14 @@ func (i DeoVRResource) getDeoScene(req *restful.Request, resp *restful.Response)
 	}
 
 	for _, file := range scriptFiles {
-		if strings.HasSuffix(file.Filename, ".funscript") {
+		if strings.HasSuffix(strings.ToLower(file.Filename), ".funscript") {
 			deoScriptFiles = append(deoScriptFiles, DeoSceneScriptFile{
 				Title: file.Filename,
 				URL:   fmt.Sprintf("%v/api/dms/file/%v", session.DeoRequestHost, file.ID),
 			})
+			if file.IsSelectedScript {
+				break
+			}
 		}
 	}
 

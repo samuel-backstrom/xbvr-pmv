@@ -30,7 +30,7 @@ import (
 	"github.com/xbapps/xbvr/pkg/models"
 	"github.com/xbapps/xbvr/pkg/session"
 	"github.com/xbapps/xbvr/pkg/tasks"
-	"github.com/xbapps/xbvr/ui"
+	"github.com/xbapps/xbvr/ui-new"
 )
 
 var (
@@ -90,7 +90,13 @@ func StartServer(version, commit, branch, date string) {
 	restful.Add(api.ConfigResource{}.WebService())
 	restful.Add(api.FilesResource{}.WebService())
 	restful.Add(api.DeoVRResource{}.WebService())
+	restful.Add(api.DeoRemoteResource{}.WebService())
 	restful.Add(api.HeresphereResource{}.WebService())
+	restful.Add(api.WatchHistoryResource{}.WebService())
+	restful.Add(api.LibraryResource{}.WebService())
+	restful.Add(api.StatisticsResource{}.WebService())
+	restful.Add(api.HomeResource{}.WebService())
+	restful.Add(api.AchievementsResource{}.WebService())
 	restful.Add(api.PlaylistResource{}.WebService())
 	restful.Add(api.AkaResource{}.WebService())
 	restful.Add(api.TagGroupResource{}.WebService())
@@ -156,7 +162,7 @@ func StartServer(version, commit, branch, date string) {
 	p.DefaultBaseURL = u
 	r.PathPrefix("/img/").Handler(ForceShortCacheHandler(http.StripPrefix("/img", p)))
 	hmp := NewHeatmapThumbnailProxy(p, diskCache(filepath.Join(common.AppDir, "heatmapthumbnailproxy")))
-	r.PathPrefix("/imghm/").Handler(http.StripPrefix("/imghm", hmp))
+	r.PathPrefix("/imghm/").Handler(ForceShortCacheHandler(http.StripPrefix("/imghm", hmp)))
 	downloadhandler := DownloadHandler{}
 	r.PathPrefix("/download/").Handler(http.StripPrefix("/download/", downloadhandler))
 	myfileshandler := MyFilesHandler{}

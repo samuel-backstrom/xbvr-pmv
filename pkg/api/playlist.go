@@ -16,6 +16,7 @@ type CreateUpdatePlaylistRequest struct {
 	IsDeoEnabled bool   `json:"is_deo_enabled"`
 	PlaylistType string `json:"playlist_type"`
 	SearchParams string `json:"search_params"`
+	IsPinned     bool   `json:"is_pinned"`
 }
 
 type PlaylistResource struct{}
@@ -81,7 +82,7 @@ func (i PlaylistResource) createPlaylist(req *restful.Request, resp *restful.Res
 	if r.PlaylistType == "" {
 		r.PlaylistType = "scene"
 	}
-	nv := models.Playlist{Name: r.Name, IsDeoEnabled: r.IsDeoEnabled, IsSmart: r.IsSmart, PlaylistType: r.PlaylistType, SearchParams: r.SearchParams}
+	nv := models.Playlist{Name: r.Name, IsDeoEnabled: r.IsDeoEnabled, IsSmart: r.IsSmart, PlaylistType: r.PlaylistType, SearchParams: r.SearchParams, IsPinned: r.IsPinned}
 	nv.Save()
 
 	resp.WriteHeaderAndEntity(http.StatusOK, nv)
@@ -115,6 +116,7 @@ func (i PlaylistResource) updatePlaylist(req *restful.Request, resp *restful.Res
 	playlist.Name = r.Name
 	playlist.SearchParams = r.SearchParams
 	playlist.IsDeoEnabled = r.IsDeoEnabled
+	playlist.IsPinned = r.IsPinned
 	playlist.Save()
 
 	resp.WriteHeaderAndEntity(http.StatusOK, playlist)

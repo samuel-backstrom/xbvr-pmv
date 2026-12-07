@@ -196,6 +196,7 @@ func (i FilesResource) generateThumbnail(req *restful.Request, resp *restful.Res
 		resp.WriteHeader(http.StatusBadGateway)
 		return
 	}
+	publishSceneChanged(scene, "thumbnail")
 
 	log.WithFields(logrus.Fields{
 		"scene_id":      scene.ID,

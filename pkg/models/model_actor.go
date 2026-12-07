@@ -64,6 +64,7 @@ type RequestActorList struct {
 	Tags           []optional.String `json:"tags"`
 	Attributes     []optional.String `json:"attributes"`
 	JumpTo         optional.String   `json:"jumpTo"`
+	Search         optional.String   `json:"search"`
 	MinAge         optional.Int      `json:"min_age"`
 	MaxAge         optional.Int      `json:"max_age"`
 	MinHeight      optional.Int      `json:"min_height"`
@@ -174,6 +175,10 @@ func QueryActors(r RequestActorList, enablePreload bool) ResponseActorList {
 	tx := commonDb.Model(&actors)
 
 	var out ResponseActorList
+
+	if search := strings.TrimSpace(r.Search.OrElse("")); search != "" {
+		tx = tx.Where("instr(lower(actors.name), lower(?)) > 0", search)
+	}
 
 	for _, i := range r.Lists {
 		if i.OrElse("") == "watchlist" {
@@ -537,6 +542,7 @@ func (o *Actor) GetIfExistByPKWithSceneAvg(id uint) error {
 		Preload("Scenes", func(db *gorm.DB) *gorm.DB {
 			return db.Order("release_date DESC").Where("is_hidden = 0")
 		}).
+		Preload("Scenes.History", "duration > ?", WatchHistoryThresholdSeconds).
 		Where(&Actor{ID: id}).First(o).Error
 }
 

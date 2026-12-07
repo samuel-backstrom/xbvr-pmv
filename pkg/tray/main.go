@@ -11,7 +11,7 @@ import (
 	"github.com/xbapps/xbvr/pkg/common"
 	"github.com/xbapps/xbvr/pkg/config"
 	"github.com/xbapps/xbvr/pkg/server"
-	"github.com/xbapps/xbvr/ui"
+	"github.com/xbapps/xbvr/ui-new"
 )
 
 var version = "CURRENT"

@@ -66,3 +66,7 @@
     @apply inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-xs font-medium;
   }
 }
+
+/* Keep horizontal browsing without showing a scrollbar beneath each rail. */
+.browse-rail { scrollbar-width: none; -ms-overflow-style: none; }
+.browse-rail::-webkit-scrollbar { display: none; }

@@ -1,9 +1,11 @@
-import { useEffect, useState, useCallback, useRef } from 'react'
+import { CardGridPreview } from '../components/LoadingPreview'
+import { useEffect, useState, useCallback, useMemo, useRef } from 'react'
 import { motion } from 'framer-motion'
 import {
-  SlidersHorizontal, ChevronDown, ArrowUpDown, X, Star,
+  SlidersHorizontal, ChevronDown, ArrowUpDown, X, Star, Eye, Heart,
 } from 'lucide-react'
 import ActorCard from '../components/ActorCard'
+import ActorsOverview from '../components/ActorsOverview'
 import { useAppStore } from '../store'
 import { getActors, getActorFilters, type Actor } from '../api/client'
 
@@ -22,10 +24,13 @@ const CARD_SIZES = [
   { label: 'L', cols: 'grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5' },
 ]
 
+const DEFAULT_GENDER = 'Female'
+
 export default function Actors() {
   const actorListRevision = useAppStore((s) => s.actorListRevision)
   const [actors, setActors] = useState<Actor[]>([])
   const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState(false)
   const [total, setTotal] = useState(0)
   const [page, setPage] = useState(1)
   const [limit] = useState(48)
@@ -34,13 +39,33 @@ export default function Actors() {
   const [sortOpen, setSortOpen] = useState(false)
   const sortRef = useRef<HTMLDivElement>(null)
 
+  const [search, setSearch] = useState('')
+  const [debouncedSearch, setDebouncedSearch] = useState('')
+  const requestVersion = useRef(0)
+  useEffect(() => { const timer = window.setTimeout(() => setDebouncedSearch(search), 250); return () => window.clearTimeout(timer) }, [search])
   const [filtersOpen, setFiltersOpen] = useState(false)
   const [ratingFilter, setRatingFilter] = useState(0)
+  const [genderFilter, setGenderFilter] = useState(DEFAULT_GENDER)
+  const [availableOnly, setAvailableOnly] = useState(false)
+  const [favouriteOnly, setFavouriteOnly] = useState(false)
+  const [genderOptions, setGenderOptions] = useState<string[]>([DEFAULT_GENDER])
 
-  const hasActiveFilters = ratingFilter > 0
+  const hasActiveFilters = ratingFilter > 0 || genderFilter !== DEFAULT_GENDER || availableOnly || favouriteOnly
+  const genderChoices = useMemo(() => {
+    const seen = new Set<string>()
+    return [DEFAULT_GENDER, ...genderOptions]
+      .map((gender) => gender.trim())
+      .filter((gender) => {
+        if (!gender || seen.has(gender)) return false
+        seen.add(gender)
+        return true
+      })
+  }, [genderOptions])
 
   const fetchActors = useCallback(async () => {
+    const version = ++requestVersion.current
     setLoading(true)
+    setLoadError(false)
     try {
       const params: Record<string, any> = {
         sort: sort.field,
@@ -48,24 +73,45 @@ export default function Actors() {
         offset: (page - 1) * limit,
         limit,
       }
+      if (debouncedSearch.trim()) params.search = debouncedSearch.trim()
       if (ratingFilter > 0) params.rating = ratingFilter
+      const attributes: string[] = []
+      if (genderFilter) attributes.push(`Gender ${genderFilter}`)
+      if (favouriteOnly) params.lists = ['favourite']
+      if (attributes.length > 0) params.attributes = attributes
+      if (availableOnly) params.min_avail = 1
 
       const data = await getActors(params)
+      if (version !== requestVersion.current) return
       setActors(data.actors || [])
       setTotal(data.results || 0)
     } catch {
+      if (version !== requestVersion.current) return
       setActors([])
+      setLoadError(true)
     }
     setLoading(false)
-  }, [sort, page, limit, ratingFilter, actorListRevision])
+  }, [sort, page, limit, ratingFilter, genderFilter, availableOnly, favouriteOnly, debouncedSearch, actorListRevision])
 
   useEffect(() => {
     fetchActors()
   }, [fetchActors])
 
   useEffect(() => {
+    getActorFilters()
+      .then((filters) => {
+        const genders = (filters.attributes || [])
+          .filter((attribute) => attribute.startsWith('Gender '))
+          .map((attribute) => attribute.slice('Gender '.length))
+          .filter(Boolean)
+        if (genders.length > 0) setGenderOptions(genders)
+      })
+      .catch(() => {})
+  }, [])
+
+  useEffect(() => {
     setPage(1)
-  }, [sort, ratingFilter])
+  }, [sort, ratingFilter, genderFilter, availableOnly, favouriteOnly, debouncedSearch])
 
   useEffect(() => {
     const handler = (e: MouseEvent) => {
@@ -81,14 +127,17 @@ export default function Actors() {
 
   return (
     <div className="space-y-4">
+      <ActorsOverview onManage={() => { setGenderFilter(''); setFavouriteOnly(true); document.getElementById('actor-directory')?.scrollIntoView({ behavior: 'smooth' }) }} />
+      <div id="actor-directory" className="scroll-mt-6" />
       {/* Toolbar */}
       <div className="flex items-center justify-between gap-3 flex-wrap">
         <div className="flex items-center gap-3">
-          <h1 className="text-xl font-bold text-surface-100">Actors</h1>
+          <h2 className="text-xl font-bold text-surface-100">All actors</h2>
           <span className="text-sm text-surface-500">{total.toLocaleString()} total</span>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <input type="search" value={search} onChange={event => setSearch(event.target.value)} aria-label="Search actors" placeholder="Search actors…" className="input-dark w-full sm:w-56" />
           <button
             onClick={() => setFiltersOpen(!filtersOpen)}
             className={`btn-ghost text-sm flex items-center gap-1.5 ${hasActiveFilters ? 'text-accent' : ''}`}
@@ -148,10 +197,71 @@ export default function Actors() {
           <div className="flex items-center justify-between">
             <span className="text-sm font-medium text-surface-200">Filters</span>
             {hasActiveFilters && (
-              <button onClick={() => setRatingFilter(0)} className="text-xs text-accent hover:text-accent-hover flex items-center gap-1">
+              <button
+                onClick={() => {
+                  setRatingFilter(0)
+                  setGenderFilter(DEFAULT_GENDER)
+                  setAvailableOnly(false)
+                  setFavouriteOnly(false)
+                }}
+                className="text-xs text-accent hover:text-accent-hover flex items-center gap-1"
+              >
                 <X className="w-3 h-3" /> Clear
               </button>
             )}
+          </div>
+          <div>
+            <label className="text-xs text-surface-500 uppercase tracking-wider font-medium">Quick filters</label>
+            <div className="mt-1 flex flex-wrap items-center gap-2">
+              <button
+                onClick={() => setAvailableOnly(!availableOnly)}
+                className={`badge cursor-pointer transition-colors ${
+                  availableOnly
+                    ? 'bg-accent/20 text-accent'
+                    : 'bg-surface-700/50 text-surface-400 hover:text-surface-200'
+                }`}
+              >
+                <Eye className="w-3 h-3" /> Available
+              </button>
+              <button
+                onClick={() => setFavouriteOnly(!favouriteOnly)}
+                className={`badge cursor-pointer transition-colors ${
+                  favouriteOnly
+                    ? 'bg-cyber-pink/20 text-cyber-pink'
+                    : 'bg-surface-700/50 text-surface-400 hover:text-surface-200'
+                }`}
+              >
+                <Heart className="w-3 h-3" /> Favorites
+              </button>
+            </div>
+          </div>
+          <div>
+            <label className="text-xs text-surface-500 uppercase tracking-wider font-medium">Gender</label>
+            <div className="mt-1 flex flex-wrap items-center gap-2">
+              {genderChoices.map((gender) => (
+                <button
+                  key={gender}
+                  onClick={() => setGenderFilter(gender)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${
+                    genderFilter === gender
+                      ? 'bg-accent text-white'
+                      : 'bg-surface-800/70 text-surface-300 hover:bg-surface-700/70 hover:text-surface-100'
+                  }`}
+                >
+                  {gender}
+                </button>
+              ))}
+              <button
+                onClick={() => setGenderFilter('')}
+                className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${
+                  genderFilter === ''
+                    ? 'bg-accent text-white'
+                    : 'bg-surface-800/70 text-surface-300 hover:bg-surface-700/70 hover:text-surface-100'
+                }`}
+              >
+                All
+              </button>
+            </div>
           </div>
           <div>
             <label className="text-xs text-surface-500 uppercase tracking-wider font-medium">Min rating</label>
@@ -173,9 +283,9 @@ export default function Actors() {
 
       {/* Actor grid */}
       {loading && actors.length === 0 ? (
-        <div className="flex items-center justify-center py-32">
-          <div className="w-8 h-8 border-2 border-accent border-t-transparent rounded-full animate-spin" />
-        </div>
+        <CardGridPreview label="Loading actors" columns={CARD_SIZES[cardSize].cols} portrait />
+      ) : loadError ? (
+        <p role="alert" className="py-16 text-center text-cyber-amber">Could not load actors. Please try again.</p>
       ) : actors.length === 0 ? (
         <div className="text-center py-32">
           <p className="text-surface-400 text-lg">No actors found</p>

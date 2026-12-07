@@ -125,6 +125,12 @@ func MatchAlternateSources() {
 					ExternalReferenceID: altsource.ID, ExternalSource: altsource.ExternalSource, ExternalId: altsource.ExternalId, MatchType: 10000, UdfDatetime1: time.Now()})
 			}
 		} else {
+			// The SLR Miss Lexa catalog is much larger than the POVR catalog.
+			// Its unrelated titles otherwise get linked to the same POVR scenes
+			// by the generic fuzzy matcher. Keep only the exact-title links above.
+			if altsource.ExternalSource == "alternate scene miss-lexa-vr-634-slr" {
+				continue
+			}
 			// build the search query based on the sites matching params
 			ignoreChars := `+-=&|><!(){}[]^\"~*?:\\/_–`
 			title := unmatchedSceneData.Scene.Title

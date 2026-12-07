@@ -6,7 +6,7 @@ import (
 
 	"github.com/xbapps/xbvr/pkg/common"
 	"github.com/xbapps/xbvr/pkg/config"
-	"github.com/xbapps/xbvr/ui"
+	"github.com/xbapps/xbvr/ui-new"
 )
 
 func UpdateState() {

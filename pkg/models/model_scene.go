@@ -3,6 +3,7 @@ package models
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -80,20 +81,25 @@ type Scene struct {
 	MemberURL       string    `json:"members_url" xbvrbackup:"members_url"`
 	IsMultipart     bool      `json:"is_multipart" xbvrbackup:"is_multipart"`
 
-	StarRating     float64         `json:"star_rating" xbvrbackup:"star_rating"`
-	Favourite      bool            `json:"favourite" gorm:"default:false" xbvrbackup:"favourite"`
-	Watchlist      bool            `json:"watchlist" gorm:"default:false" xbvrbackup:"watchlist"`
-	Wishlist       bool            `json:"wishlist" gorm:"default:false" xbvrbackup:"wishlist"`
-	IsAvailable    bool            `json:"is_available" gorm:"default:false" xbvrbackup:"-"`
-	IsAccessible   bool            `json:"is_accessible" gorm:"default:false" xbvrbackup:"-"`
-	IsWatched      bool            `json:"is_watched" gorm:"default:false" xbvrbackup:"is_watched"`
-	IsScripted     bool            `json:"is_scripted" gorm:"default:false" xbvrbackup:"-"`
-	Cuepoints      []SceneCuepoint `json:"cuepoints" xbvrbackup:"-"`
-	History        []History       `json:"history" xbvrbackup:"-"`
-	AddedDate      time.Time       `json:"added_date" xbvrbackup:"added_date"`
-	LastOpened     time.Time       `json:"last_opened" xbvrbackup:"last_opened"`
-	TotalFileSize  int64           `json:"total_file_size" xbvrbackup:"-"`
-	TotalWatchTime int             `json:"total_watch_time" gorm:"default:0" xbvrbackup:"total_watch_time"`
+	StarRating           float64         `json:"star_rating" xbvrbackup:"star_rating"`
+	Favourite            bool            `json:"favourite" gorm:"default:false" xbvrbackup:"favourite"`
+	Watchlist            bool            `json:"watchlist" gorm:"default:false" xbvrbackup:"watchlist"`
+	QueuePosition        int             `json:"queue_position" gorm:"default:0" xbvrbackup:"queue_position"`
+	Wishlist             bool            `json:"wishlist" gorm:"default:false" xbvrbackup:"wishlist"`
+	IsAvailable          bool            `json:"is_available" gorm:"default:false" xbvrbackup:"-"`
+	IsAccessible         bool            `json:"is_accessible" gorm:"default:false" xbvrbackup:"-"`
+	IsWatched            bool            `json:"is_watched" gorm:"default:false" xbvrbackup:"is_watched"`
+	IsScripted           bool            `json:"is_scripted" gorm:"default:false" xbvrbackup:"-"`
+	Cuepoints            []SceneCuepoint `json:"cuepoints" xbvrbackup:"-"`
+	History              []History       `json:"history" xbvrbackup:"-"`
+	AddedDate            time.Time       `json:"added_date" xbvrbackup:"added_date"`
+	LastOpened           time.Time       `json:"last_opened" xbvrbackup:"last_opened"`
+	TotalFileSize        int64           `json:"total_file_size" xbvrbackup:"-"`
+	TotalWatchTime       int             `json:"total_watch_time" gorm:"default:0" xbvrbackup:"total_watch_time"`
+	IsInProgress         bool            `json:"is_in_progress" gorm:"-" xbvrbackup:"-"`
+	WatchProgressPercent *int            `json:"watch_progress_percent" gorm:"-" xbvrbackup:"-"`
+	UserNotes            string          `json:"user_notes" sql:"type:text;" xbvrbackup:"user_notes"`
+	PrivateTags          string          `json:"private_tags" sql:"type:text;" xbvrbackup:"private_tags"`
 
 	HasVideoPreview bool `json:"has_preview" gorm:"default:false" xbvrbackup:"-"`
 	// HasVideoThumbnail bool `json:"has_video_thumbnail" gorm:"default:false"`
@@ -116,6 +122,41 @@ type Scene struct {
 	Score       float64 `gorm:"-" json:"_score" xbvrbackup:"-"`
 
 	AlternateSource []ExternalReferenceLink `json:"alternate_source" xbvrbackup:"-"`
+}
+
+// InProgressWatchThresholdSeconds is the cumulative playback required before a
+// scene is considered in progress. Completed scenes are never in progress.
+const InProgressWatchThresholdSeconds = 3 * 60
+
+// UpdateInProgress derives the scene state from its recorded playback. History
+// is preloaded for scene responses, so this also accounts for several shorter
+// viewing sessions that add up to the threshold.
+func (o *Scene) UpdateInProgress() {
+	o.WatchProgressPercent = nil
+	if o.IsWatched {
+		o.IsInProgress = false
+		return
+	}
+
+	var total float64
+	for _, history := range o.History {
+		total += history.Duration
+	}
+
+	durationSeconds := float64(o.Duration * 60)
+	if durationSeconds <= 0 {
+		for _, file := range o.Files {
+			if file.Type == "video" && file.VideoDuration > durationSeconds {
+				durationSeconds = file.VideoDuration
+			}
+		}
+	}
+	if durationSeconds > 0 {
+		percent := int(math.Round(total / durationSeconds * 100))
+		percent = int(math.Min(float64(percent), 100))
+		o.WatchProgressPercent = &percent
+	}
+	o.IsInProgress = total >= InProgressWatchThresholdSeconds
 }
 
 type Image struct {
@@ -144,7 +185,8 @@ func (i *Scene) Save() error {
 
 	var err error = retry.Do(
 		func() error {
-			err := commonDb.Save(&i).Error
+			// Playback, queue state, and file links are updated separately from scene metadata.
+			err := commonDb.Omit("is_watched", "watchlist", "queue_position", "Files").Save(&i).Error
 			if err != nil {
 				return err
 			}
@@ -156,6 +198,25 @@ func (i *Scene) Save() error {
 		log.Fatal("Failed to save ", err)
 	}
 
+	return nil
+}
+
+func (i *Scene) SetWatchLater(db *gorm.DB, saved bool) error {
+	position := 0
+	if saved {
+		if err := db.Model(&Scene{}).Where("watchlist = ?", true).Select("COALESCE(MAX(queue_position), 0)").Row().Scan(&position); err != nil {
+			return err
+		}
+		position++
+	}
+	if err := db.Model(&Scene{}).Where("id = ?", i.ID).Updates(map[string]interface{}{
+		"watchlist":      saved,
+		"queue_position": position,
+	}).Error; err != nil {
+		return err
+	}
+	i.Watchlist = saved
+	i.QueuePosition = position
 	return nil
 }
 
@@ -254,21 +315,19 @@ func (o *Scene) GetVideoFilesSorted(sort string) ([]File, error) {
 }
 
 func (o *Scene) GetScriptFiles() ([]File, error) {
-	files, err := o.GetScriptFilesSorted("is_selected_script DESC, created_time DESC")
-	return files, err
+	return o.GetScriptFilesSorted("created_time DESC")
 }
 
 func (o *Scene) GetScriptFilesSorted(sort string) ([]File, error) {
 	commonDb, _ := GetCommonDB()
 
-	var files []File
-	if sort == "" {
-		commonDb.Preload("Volume").Where("scene_id = ? AND type = ?", o.ID, "script").Find(&files)
-	} else {
-		commonDb.Preload("Volume").Where("scene_id = ? AND type = ?", o.ID, "script").Order(sort).Find(&files)
+	query := commonDb.Preload("Volume").Where("scene_id = ? AND type = ?", o.ID, "script").Order("is_selected_script DESC")
+	if sort != "" {
+		query = query.Order(sort)
 	}
-
-	return files, nil
+	var files []File
+	err := query.Order("id ASC").Find(&files).Error
+	return files, err
 }
 
 func (o *Scene) GetHSPFiles() ([]File, error) {
@@ -444,7 +503,7 @@ func SceneCreateUpdateFromExternal(db *gorm.DB, ext ScrapedScene) error {
 		tags[idx] = tmpTag
 	}
 	o.Tags = tags
-	SaveWithRetry(db, &o)
+	SaveWithRetry(db.Omit("is_watched", "watchlist", "queue_position"), &o)
 
 	// Clean & Associate Actors
 	db.Model(&o).Association("Cast").Clear()
@@ -663,10 +722,13 @@ type RequestSceneList struct {
 	IsAvailable  optional.Bool     `json:"isAvailable"`
 	IsAccessible optional.Bool     `json:"isAccessible"`
 	IsWatched    optional.Bool     `json:"isWatched"`
+	IsInProgress optional.Bool     `json:"isInProgress"`
+	PrivateTag   optional.String   `json:"privateTag"`
 	Lists        []optional.String `json:"lists"`
 	Sites        []optional.String `json:"sites"`
 	Studios      []optional.String `json:"studios"`
 	Tags         []optional.String `json:"tags"`
+	TagGroups    [][]string        `json:"tagGroups"`
 	Cast         []optional.String `json:"cast"`
 	Cuepoint     []optional.String `json:"cuepoint"`
 	Attributes   []optional.String `json:"attributes"`
@@ -738,6 +800,7 @@ func QueryScenes(r RequestSceneList, enablePreload bool) ResponseSceneList {
 		filtered := out.Scenes[:0]
 		for i := range out.Scenes {
 			scene := &out.Scenes[i]
+			scene.UpdateInProgress()
 			hasAccessibleVideo := false
 			for j := range scene.Files {
 				if scene.Files[j].Type == "video" && scene.Files[j].Exists() {
@@ -797,6 +860,19 @@ func queryScenes(db *gorm.DB, r RequestSceneList) (*gorm.DB, *gorm.DB) {
 
 	if r.IsWatched.Present() {
 		tx = tx.Where("is_watched = ?", r.IsWatched.OrElse(true))
+	}
+
+	if r.IsInProgress.Present() {
+		inProgress := "(scenes.is_watched = 0 AND EXISTS (SELECT 1 FROM histories WHERE histories.scene_id = scenes.id GROUP BY histories.scene_id HAVING SUM(histories.duration) >= ?))"
+		if r.IsInProgress.OrElse(true) {
+			tx = tx.Where(inProgress, InProgressWatchThresholdSeconds)
+		} else {
+			tx = tx.Where("NOT "+inProgress, InProgressWatchThresholdSeconds)
+		}
+	}
+
+	if r.PrivateTag.Present() && strings.TrimSpace(r.PrivateTag.OrElse("")) != "" {
+		tx = tx.Where("private_tags LIKE ?", "%"+strings.TrimSpace(r.PrivateTag.OrElse(""))+"%")
 	}
 
 	if r.Volume.Present() && r.Volume.OrElse(0) != 0 {
@@ -1097,6 +1173,12 @@ func queryScenes(db *gorm.DB, r RequestSceneList) (*gorm.DB, *gorm.DB) {
 		tx = tx.Where("scenes.id not in (select "+stAlias+".scene_id  from tags "+tagAlias+" join scene_tags "+stAlias+" on "+stAlias+".scene_id =scenes.id and "+tagAlias+".id ="+stAlias+".tag_id where "+tagAlias+".name =?)", exclude)
 	}
 
+	for _, group := range r.TagGroups {
+		if len(group) > 0 {
+			tx = tx.Where("EXISTS (SELECT 1 FROM scene_tags grouped_scene_tags JOIN tags grouped_tags ON grouped_tags.id = grouped_scene_tags.tag_id WHERE grouped_scene_tags.scene_id = scenes.id AND grouped_tags.name IN (?))", group)
+		}
+	}
+
 	var cast []string
 	var mustHaveCast []string
 	var excludedCast []string
@@ -1226,6 +1308,10 @@ func queryScenes(db *gorm.DB, r RequestSceneList) (*gorm.DB, *gorm.DB) {
 		tx = tx.
 			Where("last_opened > '0001-01-01 00:00:00+00:00'").
 			Order("last_opened asc")
+	case "queue_asc":
+		tx = tx.Order("CASE WHEN queue_position = 0 THEN 1 ELSE 0 END, queue_position asc, added_date desc")
+	case "queue_desc":
+		tx = tx.Order("CASE WHEN queue_position = 0 THEN 1 ELSE 0 END, queue_position desc, added_date desc")
 	case "scene_added_desc":
 		tx = tx.Order("created_at desc")
 	case "scene_updated_desc":

@@ -147,6 +147,9 @@ func MatchPMVFile(fileID uint, dryRun bool) (*PMVMatchResult, int, error) {
 	if file.SceneID != 0 {
 		return nil, 409, fmt.Errorf("file_id %d is already matched", fileID)
 	}
+	if file.AutoMatchDisabled {
+		return nil, 409, fmt.Errorf("file_id %d is excluded from automatic matching", fileID)
+	}
 
 	query := normalizePMVQuery(file.Filename)
 	if query == "" {
@@ -611,9 +614,12 @@ func applyPMVMatch(db *gorm.DB, file *models.File, candidate PMVMatchCandidate) 
 		scene.AddedDate = now
 	}
 
-	file.SceneID = scene.ID
-	if err := file.Save(); err != nil {
+	linked, err := file.LinkAutomatically(db, scene.ID)
+	if err != nil {
 		return "", err
+	}
+	if !linked {
+		return "", fmt.Errorf("file_id %d is no longer eligible for automatic matching", file.ID)
 	}
 
 	var filenames []string
@@ -940,7 +946,7 @@ func MatchPMVUnmatchedFiles(req PMVMatchBatchRequest) (*PMVMatchBatchResult, int
 	db, _ := models.GetDB()
 	defer db.Close()
 
-	query := db.Model(&models.File{}).Where("type = ? AND scene_id = 0", "video")
+	query := models.UnmatchedFilesForAutoMatch(db).Where("type = ?", "video")
 	if req.VolumeID != 0 {
 		query = query.Where("volume_id = ?", req.VolumeID)
 	}

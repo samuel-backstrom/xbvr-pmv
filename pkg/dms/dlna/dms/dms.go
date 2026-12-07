@@ -218,9 +218,12 @@ type Icon struct {
 }
 
 type Server struct {
-	HTTPConn       net.Listener
-	FriendlyName   string
-	Interfaces     []net.Interface
+	HTTPConn     net.Listener
+	FriendlyName string
+	Interfaces   []net.Interface
+	// AdvertisedHost overrides the interface address in SSDP LOCATION URLs.
+	// This is needed when the server runs behind a NAT (for example WSL2).
+	AdvertisedHost string
 	httpServeMux   *http.ServeMux
 	RootObjectPath string
 	rootDescXML    []byte
@@ -912,13 +915,14 @@ func didl_lite(chardata string) string {
 }
 
 func (me *Server) location(ip net.IP) string {
+	host := ip.String()
+	if me.AdvertisedHost != "" {
+		host = me.AdvertisedHost
+	}
 	url := url.URL{
 		Scheme: "http",
-		Host: (&net.TCPAddr{
-			IP:   ip,
-			Port: me.httpPort(),
-		}).String(),
-		Path: rootDescPath,
+		Host:   net.JoinHostPort(host, strconv.Itoa(me.httpPort())),
+		Path:   rootDescPath,
 	}
 	return url.String()
 }

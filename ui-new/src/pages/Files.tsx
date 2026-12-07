@@ -1,3 +1,4 @@
+import { RowsPreview } from '../components/LoadingPreview'
 import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react'
 import { motion } from 'framer-motion'
 import {
@@ -21,6 +22,8 @@ import {
 import { format, parseISO, subDays } from 'date-fns'
 import {
   deleteFile,
+  attachFunscript,
+  getScene,
   getFiles,
   matchFile,
   unmatchFile,
@@ -30,6 +33,8 @@ import {
 import { useAppStore } from '../store'
 import FileMatchModal from '../components/FileMatchModal'
 import FileCreateSceneModal from '../components/FileCreateSceneModal'
+import ConfirmDialog from '../components/ConfirmDialog'
+import { formatBytes } from './files-utils.js'
 
 type StorageFile = SceneFile
 type FileState = 'all' | 'matched' | 'unmatched'
@@ -93,14 +98,6 @@ const DEFAULT_SORT_DIR: Record<SortField, SortDir> = {
   video_avgfps_val: 'desc',
 }
 
-function formatBytes(bytes: number): string {
-  if (bytes === 0) return '0 B'
-  const k = 1024
-  const sizes = ['B', 'KB', 'MB', 'GB', 'TB']
-  const i = Math.floor(Math.log(bytes) / Math.log(k))
-  return `${(bytes / Math.pow(k, i)).toFixed(1)} ${sizes[i]}`
-}
-
 function formatBitsPerSecond(bitsPerSecond: number): string {
   if (bitsPerSecond === 0) return '0 b/s'
   const k = 1000
@@ -160,6 +157,10 @@ export default function Files() {
   const [matchFileTarget, setMatchFileTarget] = useState<StorageFile | null>(null)
   const [createSceneFile, setCreateSceneFile] = useState<StorageFile | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<StorageFile | null>(null)
+  const [visibleLimit, setVisibleLimit] = useState(200)
+  const [processingFileId, setProcessingFileId] = useState(0)
+  const [deletingFile, setDeletingFile] = useState(false)
+  const [actionError, setActionError] = useState('')
 
   const loadFiles = useCallback(() => {
     const requestId = ++loadRequestId.current
@@ -230,6 +231,11 @@ export default function Files() {
     () => files.filter((file) => typeFilter === 'all' || file.type === typeFilter),
     [files, typeFilter],
   )
+  const displayedFiles = visibleFiles.slice(0, visibleLimit)
+
+  useEffect(() => {
+    setVisibleLimit(200)
+  }, [files])
 
   const hasActiveFilters =
     fileState !== 'unmatched' ||
@@ -254,17 +260,30 @@ export default function Files() {
   }
 
   const openMatchForFile = (file: StorageFile) => {
+    setActionError('')
     setMatchFileTarget(file)
   }
 
-  const handleMatchAssign = async (sceneId: string) => {
+  const handleMatchAssign = async (scene: Scene) => {
     if (!matchFileTarget) return
     try {
-      await matchFile(matchFileTarget.id, sceneId)
+      if (matchFileTarget.type === 'script') {
+        const sceneDetail = await getScene(scene.id)
+        const videoFile = sceneDetail.file?.find((file) => file.type === 'video')
+        await attachFunscript(sceneDetail.id, videoFile?.id ?? 0, matchFileTarget.id)
+      } else {
+        await matchFile(matchFileTarget.id, scene.scene_id)
+      }
       refreshFiles()
       const next = getRelativeVisibleFile(matchFileTarget, 1)
       setMatchFileTarget(next)
-    } catch {}
+    } catch (error) {
+      const message = error instanceof Error
+        ? error.message
+        : 'Could not match the file to that scene. Please try again.'
+      setActionError(message)
+      throw new Error(message)
+    }
   }
 
   const handleMatchPrevious = () => {
@@ -280,19 +299,32 @@ export default function Files() {
   }
 
   const handleUnmatch = async (file: StorageFile) => {
+    if (processingFileId) return
+    setProcessingFileId(file.id)
+    setActionError('')
     try {
       await unmatchFile(file.id)
       refreshFiles()
-    } catch {}
+    } catch {
+      setActionError(`Could not unmatch ${file.filename}. Please try again.`)
+    } finally {
+      setProcessingFileId(0)
+    }
   }
 
   const handleDelete = async (file: StorageFile) => {
+    if (deletingFile) return false
+    setDeletingFile(true)
+    setActionError('')
     try {
       await deleteFile(file.id)
       refreshFiles()
       return true
     } catch {
+      setActionError(`Could not delete ${file.filename}. The file may already be unavailable.`)
       return false
+    } finally {
+      setDeletingFile(false)
     }
   }
 
@@ -355,6 +387,15 @@ export default function Files() {
           </span>
         </div>
       </div>
+
+      {actionError && (
+        <div role="alert" className="flex items-start justify-between gap-3 rounded-xl border border-cyber-red/30 bg-cyber-red/10 px-4 py-3 text-sm text-cyber-red">
+          <span>{actionError}</span>
+          <button type="button" onClick={() => setActionError('')} className="-m-1 rounded p-1 hover:bg-cyber-red/10" aria-label="Dismiss error">
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
 
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
         <div className="glass rounded-xl p-4 flex items-center gap-3">
@@ -641,15 +682,13 @@ export default function Files() {
             </button>
           </div>
           <span className="text-xs text-surface-500">
-            {loading ? 'Loading files…' : `${visibleFiles.length} shown`}
+            {loading ? 'Loading files…' : `Showing ${displayedFiles.length} of ${visibleFiles.length}`}
           </span>
         </div>
       </motion.div>
 
       {loading ? (
-        <div className="flex items-center justify-center py-32">
-          <div className="w-8 h-8 border-2 border-accent border-t-transparent rounded-full animate-spin" />
-        </div>
+        <RowsPreview label="Loading files" />
       ) : visibleFiles.length === 0 ? (
         <div className="glass rounded-xl p-12 text-center">
           <div className="mx-auto w-14 h-14 rounded-full bg-surface-700/60 flex items-center justify-center mb-4">
@@ -776,7 +815,7 @@ export default function Files() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-surface-700/30">
-                {visibleFiles.slice(0, 200).map((file) => (
+                {displayedFiles.map((file) => (
                   <tr key={file.id} className="hover:bg-surface-700/20 transition-colors group">
                     <td className="px-4 py-2.5">
                       <div className="flex items-center gap-2 min-w-0">
@@ -837,10 +876,11 @@ export default function Files() {
                       {file.scene_id > 0 ? (
                         <button
                           onClick={() => void handleUnmatch(file)}
-                          className="btn-ghost text-xs flex items-center gap-1.5 text-cyber-blue"
+                          disabled={processingFileId !== 0}
+                          className="btn-ghost text-xs flex items-center gap-1.5 text-cyber-blue disabled:opacity-60"
                         >
                           <Wand2 className="w-3.5 h-3.5" />
-                          Unmatch
+                          {processingFileId === file.id ? 'Unmatching…' : 'Unmatch'}
                         </button>
                       ) : (
                         <button
@@ -863,7 +903,10 @@ export default function Files() {
                     </td>
                     <td className="px-4 py-2.5">
                       <button
-                        onClick={() => setDeleteTarget(file)}
+                        onClick={() => {
+                          setActionError('')
+                          setDeleteTarget(file)
+                        }}
                         className="btn-ghost text-xs flex items-center gap-1.5 text-cyber-red"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
@@ -876,9 +919,16 @@ export default function Files() {
             </table>
           </div>
 
-          {visibleFiles.length > 200 && (
-            <div className="px-4 py-3 border-t border-surface-700/50 text-center text-xs text-surface-500">
-              Showing 200 of {visibleFiles.length} files
+          {displayedFiles.length < visibleFiles.length && (
+            <div className="flex flex-wrap items-center justify-center gap-3 px-4 py-3 border-t border-surface-700/50 text-xs text-surface-500">
+              <span>Showing {displayedFiles.length} of {visibleFiles.length} files</span>
+              <button
+                type="button"
+                onClick={() => setVisibleLimit((current) => current + 200)}
+                className="btn-ghost text-xs"
+              >
+                Load 200 more
+              </button>
             </div>
           )}
         </motion.div>
@@ -898,55 +948,20 @@ export default function Files() {
         onCreated={handleCreatedScene}
       />
 
-      {deleteTarget && (
-        <>
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm"
-            onClick={() => setDeleteTarget(null)}
-          />
-          <motion.div
-            initial={{ opacity: 0, y: 20, scale: 0.98 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            className="fixed inset-x-4 top-16 sm:inset-x-auto sm:left-1/2 sm:-translate-x-1/2 z-50 w-full sm:max-w-lg glass-strong rounded-2xl p-5"
-          >
-            <div className="flex items-start gap-3">
-              <div className="w-10 h-10 rounded-full bg-cyber-red/15 flex items-center justify-center flex-shrink-0">
-                <Trash2 className="w-5 h-5 text-cyber-red" />
-              </div>
-              <div className="min-w-0 flex-1">
-                <h2 className="text-base font-semibold text-surface-100">Delete file from disk?</h2>
-                <p className="text-sm text-surface-400 mt-1">
-                  {deleteTarget.filename}
-                </p>
-                <p className="text-xs text-surface-500 font-mono break-all mt-1">
-                  {deleteTarget.path}
-                </p>
-              </div>
-            </div>
-
-            <div className="flex items-center justify-end gap-2 mt-5">
-              <button
-                onClick={() => setDeleteTarget(null)}
-                className="btn-ghost text-sm"
-              >
-                Cancel
-              </button>
-              <button
-                onClick={async () => {
-                  if (deleteTarget && await handleDelete(deleteTarget)) {
-                    setDeleteTarget(null)
-                  }
-                }}
-                className="px-4 py-2 rounded-lg bg-cyber-red text-white text-sm font-medium hover:opacity-90 transition-opacity"
-              >
-                Delete permanently
-              </button>
-            </div>
-          </motion.div>
-        </>
-      )}
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        title="Delete file from disk?"
+        description="This permanently deletes the file from disk and cannot be undone."
+        details={deleteTarget && <><div className="text-surface-100">{deleteTarget.filename}</div><div className="mt-1 text-surface-500">{deleteTarget.path}</div></>}
+        error={actionError}
+        confirmLabel="Delete permanently"
+        busy={deletingFile}
+        busyLabel="Deleting…"
+        onCancel={() => setDeleteTarget(null)}
+        onConfirm={async () => {
+          if (deleteTarget && await handleDelete(deleteTarget)) setDeleteTarget(null)
+        }}
+      />
     </div>
   )
 }

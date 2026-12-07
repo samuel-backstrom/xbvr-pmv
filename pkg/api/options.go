@@ -87,10 +87,11 @@ type RequestSaveOptionsFunscripts struct {
 	ScrapeFunscripts bool `json:"scrapeFunscripts"`
 }
 type RequestSaveOptionsDLNA struct {
-	Enabled      bool     `json:"enabled"`
-	ServiceName  string   `json:"name"`
-	ServiceImage string   `json:"image"`
-	AllowedIP    []string `json:"allowedIp"`
+	Enabled        bool     `json:"enabled"`
+	ServiceName    string   `json:"name"`
+	ServiceImage   string   `json:"image"`
+	AllowedIP      []string `json:"allowedIp"`
+	AdvertisedHost string   `json:"advertisedHost"`
 }
 
 type RequestSaveOptionsDeoVR struct {
@@ -1006,6 +1007,7 @@ func (i ConfigResource) saveOptionsDLNA(req *restful.Request, resp *restful.Resp
 	config.Config.Interfaces.DLNA.ServiceName = r.ServiceName
 	config.Config.Interfaces.DLNA.ServiceImage = r.ServiceImage
 	config.Config.Interfaces.DLNA.AllowedIP = r.AllowedIP
+	config.Config.Interfaces.DLNA.AdvertisedHost = strings.TrimSpace(r.AdvertisedHost)
 	config.SaveConfig()
 
 	if tasks.IsDMSStarted() {

@@ -2,6 +2,7 @@ package scrape
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 
 	"github.com/go-resty/resty/v2"
@@ -10,6 +11,7 @@ import (
 	"github.com/nleeper/goment"
 	"github.com/thoas/go-funk"
 	"github.com/tidwall/gjson"
+	"github.com/xbapps/xbvr/pkg/config"
 	"github.com/xbapps/xbvr/pkg/models"
 )
 
@@ -21,12 +23,20 @@ func VRBangersSite(wg *models.ScrapeWG, updateSite bool, knownScenes []string, o
 	siteCollector := createCollector("vrbangers.com", "vrbtrans.com", "vrbgay.com", "vrconk.com", "blowvr.com", "arporn.com")
 	ajaxCollector := createCollector("vrbangers.com", "vrbtrans.com", "vrbgay.com", "vrconk.com", "blowvr.com", "arporn.com")
 	ajaxCollector.CacheDir = ""
+	var scrapeErr error
+	contentClient := resty.New()
+	if proxy := config.Config.Advanced.ScraperProxy; proxy != "" {
+		contentClient.SetProxy(proxy)
+	}
 
 	sceneCollector.OnHTML(`html`, func(e *colly.HTMLElement) {
 		sc := models.ScrapedScene{}
 		sc.ScraperID = scraperID
 		sc.SceneType = "VR"
 		sc.Studio = "VRBangers"
+		if scraperID == "arporn" {
+			sc.Studio = "ARPorn"
+		}
 		sc.Site = siteID
 		sc.HomepageURL = strings.Split(e.Request.URL.String(), "?")[0]
 
@@ -39,9 +49,19 @@ func VRBangersSite(wg *models.ScrapeWG, updateSite bool, knownScenes []string, o
 		//https://content.vrbangers.com
 		contentURL := strings.Replace(URL, "//", "//content.", 1)
 
-		r, _ := resty.New().R().
+		r, err := contentClient.R().
 			SetHeader("User-Agent", UserAgent).
 			Get("https://content." + sc.Site + ".com/api/content/v1/videos/" + content_id)
+		if err != nil {
+			scrapeErr = err
+			log.Errorf("Error fetching %s scene metadata: %v", siteID, err)
+			return
+		}
+		if r.StatusCode() != 200 {
+			scrapeErr = fmt.Errorf("%s scene metadata returned HTTP %d", siteID, r.StatusCode())
+			log.Error(scrapeErr)
+			return
+		}
 
 		JsonMetadata := r.String()
 
@@ -54,6 +74,12 @@ func VRBangersSite(wg *models.ScrapeWG, updateSite bool, knownScenes []string, o
 		//Scene ID - back 8 of the"id" via api response
 		sc.SiteID = strings.TrimSpace(gjson.Get(JsonMetadata, "data.item.id").String()[15:])
 		sc.SceneID = slugify.Slugify(sc.Site) + "-" + sc.SiteID
+		if scraperID == "vrbangers" {
+			var existing models.Scene
+			if existing.GetIfExistURL(sc.HomepageURL) == nil && strings.HasPrefix(existing.SceneID, "vrbangers-spicyvr-") {
+				sc.SceneID = existing.SceneID
+			}
+		}
 
 		// Title
 		sc.Title = strings.TrimSpace(gjson.Get(JsonMetadata, "data.item.title").String())
@@ -143,24 +169,51 @@ func VRBangersSite(wg *models.ScrapeWG, updateSite bool, knownScenes []string, o
 		url := strings.Split(e.Attr("href"), "?")[0]
 		sceneURL := e.Request.AbsoluteURL(url)
 
-		if !funk.ContainsString(knownScenes, sceneURL) {
-			sceneCollector.Visit(sceneURL)
+		shouldVisit := !funk.ContainsString(knownScenes, sceneURL)
+		if !shouldVisit && scraperID == "vrbangers" {
+			var existing models.Scene
+			shouldVisit = existing.GetIfExistURL(sceneURL) == nil && strings.HasPrefix(existing.SceneID, "vrbangers-spicyvr-")
+		}
+		if shouldVisit {
+			if err := sceneCollector.Visit(sceneURL); err != nil && scrapeErr == nil {
+				scrapeErr = err
+			}
 		}
 	})
 
 	siteCollector.OnHTML(`a.page-pagination__next`, func(e *colly.HTMLElement) {
 		if !limitScraping {
 			pageURL := e.Request.AbsoluteURL(e.Attr("href"))
-			siteCollector.Visit(pageURL)
+			if err := siteCollector.Visit(pageURL); err != nil && scrapeErr == nil {
+				scrapeErr = err
+			}
 		}
 	})
 
 	if singleSceneURL != "" {
-		sceneCollector.Visit(singleSceneURL)
+		if err := sceneCollector.Visit(singleSceneURL); err != nil && scrapeErr == nil {
+			scrapeErr = err
+		}
 	} else {
-		siteCollector.Visit(URL + "videos/?sort=latest")
+		if err := siteCollector.Visit(URL + "videos/?sort=latest"); err != nil && scrapeErr == nil {
+			scrapeErr = err
+		}
+	}
+	if scrapeErr != nil && scraperID == "vrbangers" && singleSceneURL == "" {
+		count, fallbackErr := scrapeVRBangersFallback(knownScenes, out, limitScraping)
+		if fallbackErr == nil {
+			log.Warnf("VRBangers direct source failed (%v); imported %d scenes from the SpicyVR fallback catalog", scrapeErr, count)
+			scrapeErr = nil
+		} else {
+			log.Errorf("VRBangers fallback failed: %v", fallbackErr)
+		}
 	}
 
+	if scrapeErr != nil {
+		log.Errorf("%s scraper failed: %v", siteID, scrapeErr)
+		logScrapeFinished(scraperID, siteID)
+		return scrapeErr
+	}
 	if updateSite {
 		updateSiteLastUpdate(scraperID)
 	}

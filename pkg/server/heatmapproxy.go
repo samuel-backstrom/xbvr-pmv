@@ -82,6 +82,25 @@ func getScriptFiles(urlpart string) ([]models.File, error) {
 	return files, nil
 }
 
+func getSceneCoverURL(urlpart string) (string, error) {
+	sceneID, err := strconv.Atoi(urlpart)
+	if err != nil {
+		return "", err
+	}
+
+	var scene models.Scene
+	if err := scene.GetIfExistByPK(uint(sceneID)); err != nil {
+		return "", err
+	}
+
+	coverURL := strings.TrimSpace(scene.CoverURL)
+	if coverURL == "" {
+		return "", fmt.Errorf("scene %d has no cover image", sceneID)
+	}
+
+	return strings.Replace(coverURL, "://", ":/", 1), nil
+}
+
 func getHeatmapImageForScene(fileId uint) (image.Image, error) {
 
 	heatmapFilename := filepath.Join(common.ScriptHeatmapDir, fmt.Sprintf("heatmap-%d.png", fileId))
@@ -128,17 +147,34 @@ func createHeatmapThumbnail(out *bytes.Buffer, r io.Reader, heatmapImages []imag
 	return nil
 }
 
+func imageProxyTarget(size string, imageURL string, requestQuery string) (string, string) {
+	targetQuery := requestQuery
+	if queryIndex := strings.IndexByte(imageURL, '?'); queryIndex >= 0 {
+		targetQuery = imageURL[queryIndex+1:]
+		imageURL = imageURL[:queryIndex]
+	}
+	if decodedURL, err := url.PathUnescape(imageURL); err == nil {
+		imageURL = decodedURL
+	}
+	return "/" + size + "/" + imageURL, targetQuery
+}
+
 func (p *HeatmapThumbnailProxy) serveImageproxyResponse(w http.ResponseWriter, r *http.Request, imageURL string) {
-	proxyURL := "/700x/" + imageURL
+	proxyURL, proxyQuery := imageProxyTarget("700x", imageURL, r.URL.RawQuery)
 	r2 := new(http.Request)
 	*r2 = *r
 	r2.URL = new(url.URL)
 	*r2.URL = *r.URL
 	r2.URL.Path = proxyURL
+	r2.URL.RawQuery = proxyQuery
 	p.ImageProxy.ServeHTTP(w, r2)
 }
 
 func (p *HeatmapThumbnailProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	// The image proxy persists upstream cache headers for years. That is useful
+	// for the server-side cache, but HereSphere must be able to observe a
+	// corrected cover without retaining a failed or stale response indefinitely.
+	w.Header().Set("Cache-Control", "public, max-age=86400")
 
 	parts := strings.SplitN(r.URL.Path, "/", 3)
 	if len(parts) != 3 {
@@ -147,6 +183,19 @@ func (p *HeatmapThumbnailProxy) ServeHTTP(w http.ResponseWriter, r *http.Request
 	}
 
 	imageURL := parts[2]
+	if strings.HasPrefix(imageURL, "scene-cover-") {
+		var err error
+		imageURL, err = getSceneCoverURL(parts[1])
+		if err != nil {
+			http.NotFound(w, r)
+			return
+		}
+	}
+	if !config.Config.Interfaces.DeoVR.RenderHeatmaps {
+		p.serveImageproxyResponse(w, r, imageURL)
+		return
+	}
+
 	files, err := getScriptFiles(parts[1])
 	if err != nil {
 		p.serveImageproxyResponse(w, r, imageURL)
@@ -200,12 +249,13 @@ func (p *HeatmapThumbnailProxy) ServeHTTP(w http.ResponseWriter, r *http.Request
 	}
 
 	heatmapsHeight := len(heatmapImages) * (heatmapHeight + heatmapMargin)
-	proxyURL := fmt.Sprintf("/%dx%d,jpeg/%s", thumbnailWidth, thumbnailHeight-heatmapsHeight, imageURL)
+	proxyURL, proxyQuery := imageProxyTarget(fmt.Sprintf("%dx%d,jpeg", thumbnailWidth, thumbnailHeight-heatmapsHeight), imageURL, r.URL.RawQuery)
 	r2 := new(http.Request)
 	*r2 = *r
 	r2.URL = new(url.URL)
 	*r2.URL = *r.URL
 	r2.URL.Path = proxyURL
+	r2.URL.RawQuery = proxyQuery
 	imageproxyResponseWriter := &BufferResponseWriter{
 		header: http.Header{},
 		buf:    &bytes.Buffer{},

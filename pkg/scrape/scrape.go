@@ -25,9 +25,12 @@ var UserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (K
 func createCollector(domains ...string) *colly.Collector {
 	c := colly.NewCollector(
 		colly.AllowedDomains(domains...),
-		colly.CacheDir(getScrapeCacheDir()),
 		colly.UserAgent(UserAgent),
 	)
+	// Colly's on-disk cache panics when it encounters a partially written or
+	// otherwise corrupt response. Scrapers must tolerate a bad remote response;
+	// they must not be able to take down the server. Keep responses in memory
+	// only, so each scrape fetches a fresh page instead.
 	// use proxy if configured
 	if config.Config.Advanced.ScraperProxy != "" {
 		common.Log.Infof("Using proxy for scraping: %s.", config.Config.Advanced.ScraperProxy)
@@ -140,12 +143,16 @@ func logScrapeFinished(id string, name string) {
 }
 
 func unCache(URL string, cacheDir string) {
+	if cacheDir == "" {
+		return
+	}
+
 	sum := sha1.Sum([]byte(URL))
 	hash := hex.EncodeToString(sum[:])
 	dir := path.Join(cacheDir, hash[:2])
 	filename := path.Join(dir, hash)
-	if err := os.Remove(filename); err != nil {
-		log.Fatal(err)
+	if err := os.Remove(filename); err != nil && !os.IsNotExist(err) {
+		log.WithError(err).Warnf("failed to remove scraper cache entry for %s", URL)
 	}
 }
 

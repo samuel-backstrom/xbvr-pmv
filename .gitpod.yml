@@ -2,11 +2,14 @@ image:
   file: .gitpod.dockerfile
 tasks:
   - name: Continuous Build
-    command: yarn config set ignore-engines true && yarn global add concurrently && go install github.com/air-verse/air@latest && cd /workspace/xbvr && go generate && go get && yarn && yarn dev
+    init: npm ci --prefix ui-new && npm run build --prefix ui-new
+    command: air
+  - name: React Development Server
+    command: npm run dev --prefix ui-new -- --host 0.0.0.0
 ports:
   - port: 9999
     onOpen: open-preview
-  - port: 1338
+  - port: 5173
     onOpen: ignore
   - port: 9998
     onOpen: ignore

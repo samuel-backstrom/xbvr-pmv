@@ -1,6 +1,7 @@
 package api
 
 import (
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -60,6 +61,7 @@ type HeresphereVideo struct {
 	Tags                 []HeresphereTag                `json:"tags,omitempty"`
 	Media                []HeresphereMedia              `json:"media"`
 	AlphaPackedSettings  *HereSphereAlphaPackedSettings `json:"alphaPackedSettings,omitempty"`
+	EventServer          string                         `json:"eventServer,omitempty"`
 	WriteFavorite        bool                           `json:"writeFavorite"`
 	WriteRating          bool                           `json:"writeRating"`
 	WriteTags            bool                           `json:"writeTags"`
@@ -193,6 +195,8 @@ func (i HeresphereResource) WebService() *restful.WebService {
 	ws.Route(ws.POST("file/{file-id}").Filter(HeresphereAuthFilter).To(i.getHeresphereFile).
 		Metadata(restfulspec.KeyOpenAPITags, tags).
 		Writes(DeoScene{}))
+	ws.Route(ws.POST("/event/{scene-id}").To(i.postHeresphereEvent).
+		Metadata(restfulspec.KeyOpenAPITags, tags))
 	return ws
 }
 
@@ -290,6 +294,7 @@ func (i HeresphereResource) getHeresphereScene(req *restful.Request, resp *restf
 		Preload("Tags").
 		Preload("Cuepoints", "track is not null").
 		Preload("Files").
+		Preload("History").
 		Where("id = ?", sceneID).First(&scene).Error
 	if err != nil {
 		log.Error(err)
@@ -300,8 +305,11 @@ func (i HeresphereResource) getHeresphereScene(req *restful.Request, resp *restf
 			Preload("Tags").
 			Preload("Cuepoints", "track is null").
 			Preload("Files").
+			Preload("History").
 			Where("id = ?", sceneID).First(&scene)
 	}
+
+	// Metadata is also requested while browsing and updating scripts; it is not playback.
 
 	var videoFiles []models.File
 	videoFiles, err = scene.GetVideoFilesSorted(config.Config.Interfaces.Players.VideoSortSeq)
@@ -316,6 +324,7 @@ func (i HeresphereResource) getHeresphereScene(req *restful.Request, resp *restf
 		ProcessHeresphereUpdates(&scene, requestData, videoFiles[0])
 	}
 
+	scene.UpdateInProgress()
 	features := make(map[string]bool, 30)
 	addFeatureTag := func(feature string) {
 		if !features[feature] {
@@ -578,6 +587,9 @@ func (i HeresphereResource) getHeresphereScene(req *restful.Request, resp *restf
 		if scene.AiScript {
 			addFeatureTag("AI Generated Funscript")
 		}
+		if file.IsSelectedScript {
+			break
+		}
 	}
 
 	var heresphereSubtitlesFiles []HeresphereSubtitles
@@ -696,13 +708,10 @@ func (i HeresphereResource) getHeresphereScene(req *restful.Request, resp *restf
 	}
 
 	title := scene.Title
-	thumbnailURL := getProto(req) + "://" + req.Request.Host + "/img/700x/" + strings.Replace(scene.CoverURL, "://", ":/", -1)
+	thumbnailURL := getHeresphereThumbnailURL(req, scene)
 
 	if scene.IsScripted {
 		title = scene.GetFunscriptTitle()
-		if config.Config.Interfaces.DeoVR.RenderHeatmaps {
-			thumbnailURL = getProto(req) + "://" + req.Request.Host + "/imghm/" + fmt.Sprint(scene.ID) + "/" + strings.Replace(scene.CoverURL, "://", ":/", -1)
-		}
 	}
 
 	if scene.Watchlist {
@@ -710,6 +719,9 @@ func (i HeresphereResource) getHeresphereScene(req *restful.Request, resp *restf
 	}
 	if scene.Trailerlist {
 		addFeatureTag("Trailer List")
+	}
+	if scene.IsInProgress {
+		addFeatureTag("In Progress")
 	}
 
 	if scene.ReleaseDate.Year() > 1900 {
@@ -755,6 +767,7 @@ func (i HeresphereResource) getHeresphereScene(req *restful.Request, resp *restf
 		Tags:                 tags,
 		Media:                media,
 		AlphaPackedSettings:  alphaPackedSettings,
+		EventServer:          fmt.Sprintf("%v://%v/heresphere/event/%v", getProto(req), req.Request.Host, scene.ID),
 		WriteFavorite:        config.Config.Interfaces.Heresphere.AllowFavoriteUpdates,
 		WriteRating:          config.Config.Interfaces.Heresphere.AllowRatingUpdates,
 		WriteTags:            config.Config.Interfaces.Heresphere.AllowTagUpdates || config.Config.Interfaces.Heresphere.AllowCuepointUpdates || config.Config.Interfaces.Heresphere.AllowWatchlistUpdates || config.Config.Web.SceneTrailerlist,
@@ -766,6 +779,181 @@ func (i HeresphereResource) getHeresphereScene(req *restful.Request, resp *restf
 	}
 
 	resp.WriteHeaderAndEntity(http.StatusOK, video)
+}
+
+func (i HeresphereResource) postHeresphereEvent(req *restful.Request, resp *restful.Response) {
+	sceneID, err := strconv.Atoi(req.PathParameter("scene-id"))
+	if err != nil || sceneID <= 0 {
+		resp.WriteHeader(http.StatusBadRequest)
+		return
+	}
+
+	body, err := io.ReadAll(req.Request.Body)
+	if err != nil {
+		resp.WriteHeader(http.StatusBadRequest)
+		return
+	}
+	if !gjson.ValidBytes(body) {
+		resp.WriteHeader(http.StatusBadRequest)
+		return
+	}
+
+	var scene models.Scene
+	if err := scene.GetIfExistByPK(uint(sceneID)); err != nil {
+		resp.WriteHeader(http.StatusNotFound)
+		return
+	}
+
+	position, duration, ok := extractHerespherePlaybackPosition(body, scene)
+	if !ok {
+		log.Debugf("HereSphere event for scene #%v did not include a usable playback position: %s", scene.ID, string(body))
+		resp.WriteHeader(http.StatusOK)
+		return
+	}
+
+	if shouldApplyHeresphereWatched(body, position, duration) && !scene.IsWatched {
+		db, err := models.GetDB()
+		if err != nil {
+			APIError(req, resp, http.StatusInternalServerError, err)
+			return
+		}
+		defer db.Close()
+		if err := models.SetSceneWatched(db, scene.ID, true); err != nil {
+			APIError(req, resp, http.StatusInternalServerError, err)
+			return
+		}
+		publishSceneChanged(scene, "watched")
+		log.Infof("Marked scene #%v watched from HereSphere event at %.2f/%.2f seconds", scene.ID, position, duration)
+	}
+
+	resp.WriteHeader(http.StatusOK)
+}
+
+func extractHerespherePlaybackPosition(body []byte, scene models.Scene) (float64, float64, bool) {
+	duration := firstJSONNumber(body, []string{
+		"duration",
+		"videoDuration",
+		"mediaDuration",
+		"length",
+		"videoLength",
+		"durationSeconds",
+		"durationMilliseconds",
+		"durationMs",
+	})
+	fallbackDuration := heresphereSceneDurationSeconds(scene)
+	if duration <= 0 {
+		duration = fallbackDuration
+	} else if fallbackDuration > 0 {
+		duration = normalizePlaybackSeconds(duration, fallbackDuration)
+	} else if duration > 10000 {
+		duration = duration / 1000
+	}
+
+	position := firstJSONNumber(body, []string{
+		"time",
+		"currentTime",
+		"currentPosition",
+		"playbackTime",
+		"position",
+		"timestamp",
+		"videoTime",
+		"timeSeconds",
+		"timeMilliseconds",
+		"timeMs",
+		"positionMilliseconds",
+		"positionMs",
+	})
+
+	if duration > 0 {
+		position = normalizePlaybackSeconds(position, duration)
+	}
+
+	return position, duration, position > 0 && duration > 0
+}
+
+func heresphereSceneDurationSeconds(scene models.Scene) float64 {
+	files, err := scene.GetVideoFilesSorted(config.Config.Interfaces.Players.VideoSortSeq)
+	if err == nil && len(files) > 0 && files[0].VideoDuration > 0 {
+		return files[0].VideoDuration
+	}
+	if scene.Duration > 0 {
+		return float64(scene.Duration * 60)
+	}
+	return 0
+}
+
+func firstJSONNumber(body []byte, fields []string) float64 {
+	for _, field := range fields {
+		result := gjson.GetBytes(body, field)
+		if result.Exists() && result.Type == gjson.Number {
+			return result.Float()
+		}
+	}
+	return 0
+}
+
+func normalizePlaybackSeconds(value float64, durationSeconds float64) float64 {
+	if value <= 0 {
+		return 0
+	}
+
+	if durationSeconds > 0 && value > durationSeconds*2 && value/1000 <= durationSeconds*1.2 {
+		return value / 1000
+	}
+
+	return value
+}
+
+func shouldApplyHeresphereWatched(body []byte, position float64, duration float64) bool {
+	if position < duration*0.95 {
+		return false
+	}
+
+	if isTerminalHeresphereEvent(body) {
+		return true
+	}
+
+	return false
+}
+
+func isTerminalHeresphereEvent(body []byte) bool {
+	event := strings.ToLower(firstJSONString(body, []string{"event", "eventType", "type", "state", "playerState", "action"}))
+	for _, terminal := range []string{"stop", "close", "end", "finish", "pause"} {
+		if strings.Contains(event, terminal) {
+			return true
+		}
+	}
+
+	for _, field := range []string{"playing", "isPlaying"} {
+		result := gjson.GetBytes(body, field)
+		if result.Exists() && result.Type == gjson.False {
+			return true
+		}
+	}
+
+	for _, field := range []string{"paused", "isPaused", "finished", "isFinished", "ended", "isEnded"} {
+		result := gjson.GetBytes(body, field)
+		if result.Exists() && result.Type == gjson.True {
+			return true
+		}
+	}
+
+	playerState := gjson.GetBytes(body, "playerState")
+	if playerState.Exists() && playerState.Type == gjson.Number && playerState.Int() > 0 {
+		return true
+	}
+
+	return false
+}
+
+func firstJSONString(body []byte, fields []string) string {
+	for _, field := range fields {
+		result := gjson.GetBytes(body, field)
+		if result.Exists() && result.Type == gjson.String {
+			return result.String()
+		}
+	}
+	return ""
 }
 
 func copyVideoSourceResponse(sources models.VideoSourceResponse, media []HeresphereMedia) []HeresphereMedia {
@@ -838,9 +1026,12 @@ func ProcessHeresphereUpdates(scene *models.Scene, requestData HereSphereAuthReq
 				trailerlist = true
 			}
 		}
-		if scene.Watchlist != watchlist && config.Config.Interfaces.Heresphere.AllowWatchlistUpdates {
-			scene.Watchlist = watchlist
-			scene.Save()
+		if tmp.Watchlist != watchlist && config.Config.Interfaces.Heresphere.AllowWatchlistUpdates {
+			if err := scene.SetWatchLater(db, watchlist); err != nil {
+				log.WithError(err).Warn("Failed to update Watch Later from HereSphere")
+			} else {
+				publishSceneChanged(*scene, "list")
+			}
 		}
 		if scene.Trailerlist != trailerlist && config.Config.Web.SceneTrailerlist {
 			scene.Trailerlist = trailerlist
@@ -1012,6 +1203,24 @@ func (i HeresphereResource) getHeresphereLibrary(req *restful.Request, resp *res
 		}
 	}
 
+	inProgressRequest := models.RequestSceneList{
+		IsAccessible: optional.NewBool(true),
+		IsAvailable:  optional.NewBool(true),
+		IsInProgress: optional.NewBool(true),
+		Sort:         optional.NewString("last_opened_desc"),
+	}
+	inProgress := models.QuerySceneIDs(inProgressRequest)
+	if len(inProgress) > 0 {
+		list := make([]string, len(inProgress))
+		for i := range inProgress {
+			list[i] = fmt.Sprintf("%v://%v/heresphere/%v", getProto(req), req.Request.Host, inProgress[i])
+		}
+		sceneLists = append(sceneLists, HeresphereListScenes{
+			Name: "In Progress",
+			List: list,
+		})
+	}
+
 	// Add unmatched files at the end
 	var unmatched []models.File
 	db.Model(&unmatched).
@@ -1112,6 +1321,23 @@ func getTrackAssignment(name string, trackAssignments *[]string) int {
 	}
 	*trackAssignments = append(*trackAssignments, name)
 	return len(*trackAssignments)
+}
+
+func getHeresphereThumbnailURL(req *restful.Request, scene models.Scene) string {
+	if strings.TrimSpace(scene.CoverURL) == "" {
+		return getProto(req) + "://" + req.Request.Host + "/ui/images/blank.png"
+	}
+
+	// HereSphere can reuse page tiles when an image fails to load. Keep the
+	// upstream URL out of the client-facing path so spaces, brackets, query
+	// strings, and other cover URL characters cannot invalidate the request.
+	// Including the scene id and a cover hash also makes the cache key unique and
+	// changes it whenever the selected cover changes.
+	coverHash := sha256.Sum256([]byte(scene.CoverURL))
+	// Keep a version marker in the path so clients that cached the previous
+	// proxy response do not keep using it after the thumbnail route changes.
+	filename := fmt.Sprintf("scene-cover-v2-%d-%x.jpg", scene.ID, coverHash[:6])
+	return getProto(req) + "://" + req.Request.Host + "/imghm/" + fmt.Sprint(scene.ID) + "/" + filename
 }
 
 func (fs *StringOrInt) UnmarshalJSON(data []byte) error {

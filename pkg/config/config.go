@@ -77,10 +77,11 @@ type ObjectConfig struct {
 	} `json:"vendor"`
 	Interfaces struct {
 		DLNA struct {
-			Enabled      bool     `default:"true" json:"enabled"`
-			ServiceName  string   `default:"XBVR" json:"serviceName"`
-			ServiceImage string   `default:"default" json:"serviceImage"`
-			AllowedIP    []string `default:"[]" json:"allowedIp"`
+			Enabled        bool     `default:"true" json:"enabled"`
+			ServiceName    string   `default:"XBVR" json:"serviceName"`
+			ServiceImage   string   `default:"default" json:"serviceImage"`
+			AllowedIP      []string `default:"[]" json:"allowedIp"`
+			AdvertisedHost string   `default:"" json:"advertisedHost"`
 		} `json:"dlna"`
 		DeoVR struct {
 			Enabled        bool   `default:"true" json:"enabled"`
@@ -88,6 +89,7 @@ type ObjectConfig struct {
 			RenderHeatmaps bool   `default:"false" json:"render_heatmaps"`
 			TrackWatchTime bool   `default:"true" json:"track_watch_time"`
 			RemoteEnabled  bool   `default:"false" json:"remote_enabled"`
+			RemoteHost     string `default:"" json:"remote_host"`
 			Username       string `default:"" json:"username"`
 			Password       string `default:"" json:"password"`
 		} `json:"deovr"`

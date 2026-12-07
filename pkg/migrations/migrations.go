@@ -847,6 +847,32 @@ func Migrate(migrateTo string) {
 				return tx.AutoMigrate(File{}).Error
 			},
 		},
+		{
+			ID: "0084-history-scene-id-index",
+			Migrate: func(tx *gorm.DB) error {
+				if tx.Dialect().GetName() == "sqlite3" {
+					return tx.Exec("CREATE INDEX IF NOT EXISTS idx_histories_scene_id ON histories (scene_id)").Error
+				}
+				return tx.Table("histories").AddIndex("idx_histories_scene_id", "scene_id").Error
+			},
+		},
+		{
+			ID: "0085-library-workflows",
+			Migrate: func(tx *gorm.DB) error {
+				type Scene struct {
+					QueuePosition int    `gorm:"default:0"`
+					UserNotes     string `sql:"type:text;"`
+					PrivateTags   string `sql:"type:text;"`
+				}
+				type Playlist struct {
+					IsPinned bool `gorm:"default:false"`
+				}
+				if err := tx.AutoMigrate(Scene{}).Error; err != nil {
+					return err
+				}
+				return tx.AutoMigrate(Playlist{}).Error
+			},
+		},
 
 		// ===============================================================================================
 		// Put DB Schema migrations above this line and migrations that rely on the updated schema below
@@ -2377,6 +2403,35 @@ func Migrate(migrateTo string) {
 
 				common.Log.Info("Migration 0086-update-vrporn-ids has completed")
 				return nil
+			},
+		},
+		{
+			ID: "0087-history-source",
+			Migrate: func(tx *gorm.DB) error {
+				return tx.AutoMigrate(&models.History{}).Error
+			},
+		},
+		{
+			ID: "0088-watched-by-progress",
+			Migrate: func(tx *gorm.DB) error {
+				return models.BackfillWatchedByProgress(tx)
+			},
+		},
+		{
+			ID: "0089-disable-auto-match-for-detached-videos",
+			Migrate: func(tx *gorm.DB) error {
+				type File struct {
+					AutoMatchDisabled bool `gorm:"not null;default:false"`
+				}
+				return tx.AutoMigrate(&File{}).Error
+			},
+		},
+		{
+			ID: "0090-remove-watched-scenes-from-watch-later",
+			Migrate: func(tx *gorm.DB) error {
+				return tx.Model(&models.Scene{}).
+					Where("is_watched = ? AND (watchlist = ? OR queue_position <> 0)", true, true).
+					UpdateColumns(map[string]interface{}{"watchlist": false, "queue_position": 0}).Error
 			},
 		},
 	}

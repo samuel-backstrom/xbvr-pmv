@@ -75,18 +75,17 @@ Make sure you have following installed:
 
 - Go 1.24
 - Node.js 22.x
-- Yarn 1.17.x
 - air (run `go install github.com/cosmtrek/air@latest` outside project directory)
 
-Once all of the above is installed, running `yarn dev` from project directory launches file-watchers providing livereload for both Go and JavaScript.
+Run `npm run dev --prefix ui-new` for the React development server and `air` in a second terminal for the Go backend. Use `npm run build --prefix ui-new` before a production Go build to create the embedded web bundle.
 
 ## Development in Gitpod
 
 This project is configured for use in Gitpod. It will provide you with a pre-built development environment with all the tools needed to compile XBVR.
 
-When the workspace loads, `yarn dev` runs and it will build and start XBVR automatically. Every time you make a change to a file, watchers will automatically compile the relevant code.
+When the workspace loads, start the React development server with `npm run dev --prefix ui-new` and the backend with `air`. Every time you make a change to a file, watchers will automatically compile the relevant code.
 
-Once XBVR is compiled and starts, a preview panel will open in the IDE. As you modify go files, the preview panel will reload with the latest changes. If you make changes to Vue, you'll need to reload the browser to load the updated JavaScript.
+Once XBVR is compiled and starts, a preview panel will open in the IDE. As you modify Go files, the preview panel will reload with the latest changes. React UI changes are refreshed by the development server.
 
 Currently, it's only possible to test XBVR core and Browser applications using Gitpod. Because DLNA requires a local network, you won't be able to connect to the DLNA server running in Gitpod. For most people, this is fine.
 

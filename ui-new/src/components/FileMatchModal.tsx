@@ -4,7 +4,7 @@ import {
   ArrowLeft, ArrowRight, Calendar, Clock, ExternalLink, Search, X,
 } from 'lucide-react'
 import { format, parseISO } from 'date-fns'
-import { deriveMatchQueryFromFilename } from '../pages/files-utils.js'
+import { deriveMatchQueryFromFilename, formatBytes } from '../pages/files-utils.js'
 import { imageUrl, searchScenes, type Scene, type SceneFile } from '../api/client'
 
 type SearchScene = Scene & { score?: number }
@@ -20,17 +20,19 @@ export default function FileMatchModal({
   onClose: () => void
   onPrevious?: () => void
   onNext?: () => void
-  onAssign: (sceneId: string) => Promise<void> | void
+  onAssign: (scene: SearchScene) => Promise<void> | void
 }) {
   const [query, setQuery] = useState('')
   const [results, setResults] = useState<SearchScene[]>([])
   const [loading, setLoading] = useState(false)
   const [assigning, setAssigning] = useState(false)
+  const [assignmentError, setAssignmentError] = useState('')
 
   useEffect(() => {
     if (!file) return
     setQuery(deriveMatchQueryFromFilename(file.filename))
     setResults([])
+    setAssignmentError('')
   }, [file])
 
   useEffect(() => {
@@ -83,7 +85,7 @@ export default function FileMatchModal({
     const created = format(parseISO(file.created_time), 'yyyy-MM-dd')
     return {
       created,
-      size: `${(file.size / (1024 * 1024 * 1024)).toFixed(1)} GB`,
+      size: formatBytes(file.size),
     }
   }, [file])
 
@@ -190,6 +192,12 @@ export default function FileMatchModal({
                   </div>
                 </div>
 
+                {assignmentError && (
+                  <div role="alert" className="mx-4 mt-4 rounded-lg border border-cyber-red/30 bg-cyber-red/10 px-3 py-2 text-sm text-cyber-red">
+                    {assignmentError}
+                  </div>
+                )}
+
                 <div className="p-4 space-y-3">
                   {!loading && results.length === 0 ? (
                     <div className="rounded-xl border border-dashed border-surface-700/50 p-8 text-center text-surface-500">
@@ -236,10 +244,13 @@ export default function FileMatchModal({
                                 <button
                                   onClick={async () => {
                                     if (assigning) return
-                                    setAssigning(true)
-                                    try {
-                                      await onAssign(scene.scene_id)
-                                    } finally {
+                                  setAssigning(true)
+                                  setAssignmentError('')
+                                  try {
+                                    await onAssign(scene)
+                                  } catch (error) {
+                                    setAssignmentError(error instanceof Error ? error.message : 'Could not match this file. Please try again.')
+                                  } finally {
                                       setAssigning(false)
                                     }
                                   }}

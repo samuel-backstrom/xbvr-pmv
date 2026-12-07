@@ -1,6 +1,7 @@
 package tasks
 
 import (
+	"encoding/json"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -28,6 +29,55 @@ type SceneIndexed struct {
 	Released    time.Time `json:"released"`
 	Added       time.Time `json:"added"`
 	Duration    int       `json:"duration"`
+}
+
+func indexedSceneTitle(primaryTitle string, alternateTitles []string) string {
+	titles := []string{primaryTitle}
+	seen := map[string]struct{}{primaryTitle: {}}
+	for _, title := range alternateTitles {
+		if title == "" {
+			continue
+		}
+		if _, ok := seen[title]; ok {
+			continue
+		}
+		seen[title] = struct{}{}
+		titles = append(titles, title)
+	}
+	return strings.Join(titles, " ")
+}
+
+func alternateSceneTitles(sceneIDs []uint) map[uint][]string {
+	titles := make(map[uint][]string)
+	if len(sceneIDs) == 0 {
+		return titles
+	}
+
+	db, err := models.GetCommonDB()
+	if err != nil {
+		return titles
+	}
+
+	var refs []models.ExternalReferenceLink
+	if err := db.Preload("ExternalReference").Where("internal_table = ? AND internal_db_id IN (?)", "scenes", sceneIDs).Find(&refs).Error; err != nil {
+		return titles
+	}
+
+	for _, ref := range refs {
+		if !strings.HasPrefix(ref.ExternalSource, "alternate scene ") {
+			continue
+		}
+
+		var alternate models.SceneAlternateSource
+		if err := json.Unmarshal([]byte(ref.ExternalReference.ExternalData), &alternate); err != nil {
+			continue
+		}
+		if alternate.Scene.Title != "" {
+			titles[ref.InternalDbId] = append(titles[ref.InternalDbId], alternate.Scene.Title)
+		}
+	}
+
+	return titles
 }
 
 func NewIndex(name string) (*Index, error) {
@@ -75,6 +125,10 @@ func (i *Index) Exist(id string) bool {
 }
 
 func (i *Index) PutScene(scene models.Scene) error {
+	return i.putScene(scene, nil)
+}
+
+func (i *Index) putScene(scene models.Scene, alternateTitles []string) error {
 	cast := ""
 	castConcat := ""
 	for _, c := range scene.Cast {
@@ -84,7 +138,7 @@ func (i *Index) PutScene(scene models.Scene) error {
 
 	rd := time.Date(scene.ReleaseDate.Year(), scene.ReleaseDate.Month(), scene.ReleaseDate.Day(), 0, 0, 0, 0, &time.Location{})
 	si := SceneIndexed{
-		Title:       fmt.Sprintf("%v", scene.Title),
+		Title:       indexedSceneTitle(fmt.Sprintf("%v", scene.Title), alternateTitles),
 		Description: fmt.Sprintf("%v", scene.Synopsis),
 		Cast:        fmt.Sprintf("%v %v", cast, castConcat),
 		Site:        fmt.Sprintf("%v", scene.Site),
@@ -132,13 +186,19 @@ func SearchIndex() {
 			if len(scenes) == 0 {
 				break
 			}
+			sceneIDs := make([]uint, 0, len(scenes))
+			for i := range scenes {
+				sceneIDs = append(sceneIDs, scenes[i].ID)
+			}
+			alternateTitles := alternateSceneTitles(sceneIDs)
 
 			for i := range scenes {
-				if !idx.Exist(scenes[i].SceneID) {
-					err := idx.PutScene(scenes[i])
-					if err != nil {
-						log.Error(err)
-					}
+				if idx.Exist(scenes[i].SceneID) {
+					idx.Bleve.Delete(scenes[i].SceneID)
+				}
+				err := idx.putScene(scenes[i], alternateTitles[scenes[i].ID])
+				if err != nil {
+					log.Error(err)
 				}
 				current = current + 1
 			}
@@ -180,6 +240,11 @@ func IndexScenes(scenes *[]models.Scene) {
 
 		total := 0
 		lastMessage := time.Now()
+		sceneIDs := make([]uint, 0, len(*scenes))
+		for i := range *scenes {
+			sceneIDs = append(sceneIDs, (*scenes)[i].ID)
+		}
+		alternateTitles := alternateSceneTitles(sceneIDs)
 		for i := range *scenes {
 			if time.Since(lastMessage) > time.Duration(config.Config.Advanced.ProgressTimeInterval)*time.Second {
 				tlog.Infof("Indexed %v of %v scenes", total, len(*scenes))
@@ -191,7 +256,7 @@ func IndexScenes(scenes *[]models.Scene) {
 				idx.Bleve.Delete(scene.SceneID)
 			}
 
-			err := idx.PutScene(scene)
+			err := idx.putScene(scene, alternateTitles[scene.ID])
 			if err != nil {
 				log.Error(err)
 			} else {

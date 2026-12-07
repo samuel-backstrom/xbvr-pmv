@@ -28,6 +28,7 @@ type RequestUnmatchFile struct {
 }
 
 type RequestFileList struct {
+	Type        optional.String   `json:"type"`
 	State       optional.String   `json:"state"`
 	CreatedDate []optional.String `json:"createdDate"`
 	Sort        optional.String   `json:"sort"`
@@ -101,6 +102,9 @@ func (i FilesResource) listFiles(req *restful.Request, resp *restful.Response) {
 
 	var files []models.File
 	tx := db.Model(&files)
+	if fileType := r.Type.OrElse(""); fileType != "" {
+		tx = tx.Where("files.type = ?", fileType)
+	}
 
 	// State
 	switch r.State.OrElse("") {
@@ -244,9 +248,13 @@ func (i FilesResource) matchFile(req *restful.Request, resp *restful.Response) {
 
 	var f models.File
 	err = db.Preload("Volume").Where(&models.File{ID: r.FileID}).First(&f).Error
-	if err == nil {
-		f.SceneID = scene.ID
-		f.Save()
+	if err == nil && f.SceneID != scene.ID {
+		if err := db.Model(&models.File{}).Where("id = ?", f.ID).Updates(map[string]interface{}{
+			"scene_id": scene.ID, "is_selected_script": false,
+		}).Error; err != nil {
+			APIError(req, resp, http.StatusInternalServerError, err)
+			return
+		}
 	}
 
 	// Add File to the list of Scene filenames so it will be discovered when file is moved
@@ -267,6 +275,7 @@ func (i FilesResource) matchFile(req *restful.Request, resp *restful.Response) {
 
 	// Finally, update scene available/accessible status
 	scene.UpdateStatus()
+	publishSceneChanged(scene, "file-match")
 
 	resp.WriteHeaderAndEntity(http.StatusOK, nil)
 }
@@ -288,8 +297,12 @@ func (i FilesResource) unmatchFile(req *restful.Request, resp *restful.Response)
 	if err == nil {
 		sceneID = f.SceneID
 		if sceneID != 0 {
-			f.SceneID = 0
-			f.Save()
+			if err := db.Model(&models.File{}).Where("id = ?", f.ID).Updates(map[string]interface{}{
+				"scene_id": 0, "is_selected_script": false,
+			}).Error; err != nil {
+				APIError(req, resp, http.StatusInternalServerError, err)
+				return
+			}
 		}
 
 	}
@@ -327,6 +340,7 @@ func (i FilesResource) unmatchFile(req *restful.Request, resp *restful.Response)
 
 		// Finally, update scene available/accessible status
 		scene.UpdateStatus()
+		publishSceneChanged(scene, "file-unmatch")
 	}
 
 	resp.WriteHeaderAndEntity(http.StatusOK, scene)

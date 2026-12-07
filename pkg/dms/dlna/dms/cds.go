@@ -230,6 +230,7 @@ func (me *contentDirectoryService) sceneToContainer(scene models.Scene, parent s
 		ID:          scene.SceneID,
 		Restricted:  1,
 		ParentID:    parent,
+		Class:       "object.item.videoItem",
 		Title:       strings.Join(c, ", ") + " - " + scene.Title + " _180_180x180_3dh_LR.mp4",
 		Icon:        iconURI,
 		AlbumArtURI: iconURI,
@@ -338,6 +339,38 @@ func (me *contentDirectoryService) Handle(action string, argsXML []byte, r *http
 		}
 
 		switch browse.BrowseFlag {
+		case "BrowseMetadata":
+			title := "XBVR"
+			parentID := "-1"
+			childCount := 1
+			if obj.IsRoot() {
+				childCount = 7
+			}
+			if !obj.IsRoot() {
+				title = path.Base(obj.Path)
+				parentID = "0"
+			}
+			if obj.Path == "all" {
+				var scenesRequest models.RequestSceneList
+				scenesRequest.IsAccessible = optional.NewBool(true)
+				childCount = len(models.QueryScenesFull(scenesRequest).Scenes)
+			}
+			result, err := xml.Marshal(upnpav.Container{Object: upnpav.Object{
+				ID:         browse.ObjectID,
+				Restricted: 1,
+				ParentID:   parentID,
+				Class:      "object.container.storageFolder",
+				Title:      title,
+			}, ChildCount: childCount})
+			if err != nil {
+				return nil, err
+			}
+			return map[string]string{
+				"TotalMatches":   "1",
+				"NumberReturned": "1",
+				"Result":         didl_lite(string(result)),
+				"UpdateID":       me.updateIDString(),
+			}, nil
 		case "BrowseDirectChildren":
 			// Read folder and return children
 			// TODO: check if obj == 0 and return root objects
@@ -578,13 +611,24 @@ func (me *contentDirectoryService) Handle(action string, argsXML []byte, r *http
 				}
 			}
 
+			totalMatches := len(objs)
+			start := browse.StartingIndex
+			if start < 0 || start > totalMatches {
+				start = totalMatches
+			}
+			end := totalMatches
+			if browse.RequestedCount > 0 && start+browse.RequestedCount < end {
+				end = start + browse.RequestedCount
+			}
+			objs = objs[start:end]
+
 			result, err := xml.Marshal(objs)
 			if err != nil {
 				return nil, err
 			}
 
 			return map[string]string{
-				"TotalMatches":   fmt.Sprint(len(objs)),
+				"TotalMatches":   fmt.Sprint(totalMatches),
 				"NumberReturned": fmt.Sprint(len(objs)),
 				"Result":         didl_lite(string(result)),
 				"UpdateID":       me.updateIDString(),

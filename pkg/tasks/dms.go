@@ -12,7 +12,7 @@ import (
 	"github.com/nfnt/resize"
 	"github.com/xbapps/xbvr/pkg/config"
 	"github.com/xbapps/xbvr/pkg/dms/dlna/dms"
-	"github.com/xbapps/xbvr/ui"
+	"github.com/xbapps/xbvr/ui-new"
 )
 
 type dmsConfig struct {
@@ -75,6 +75,7 @@ func initDMS() {
 			return conn
 		}(),
 		FriendlyName:   dmsConfig.FriendlyName,
+		AdvertisedHost: config.Config.Interfaces.DLNA.AdvertisedHost,
 		RootObjectPath: filepath.Clean(dmsConfig.Path),
 		LogHeaders:     dmsConfig.LogHeaders,
 		NoTranscode:    dmsConfig.NoTranscode,

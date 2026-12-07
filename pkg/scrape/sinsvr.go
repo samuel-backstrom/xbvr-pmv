@@ -163,7 +163,7 @@ func SinsVR(wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan
 	siteCollector.OnHTML(`div.tn-video`, func(e *colly.HTMLElement) {
 		studio := e.ChildText("a.author")
 
-		if studio != "By: SinsVR" && studio != "By: Billie Star" && studio != "By: Poisonio" {
+		if !isSinsVRStudio(studio) {
 			return
 		}
 
@@ -181,6 +181,7 @@ func SinsVR(wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan
 		siteCollector.Visit("https://xsinsvr.com/studio/sinsvr/videos")
 		siteCollector.Visit("https://xsinsvr.com/studio/billie-star/videos")
 		siteCollector.Visit("https://xsinsvr.com/studio/poisonio/videos")
+		siteCollector.Visit("https://xsinsvr.com/studio/vr-girlz/videos")
 	}
 
 	if updateSite {
@@ -188,6 +189,15 @@ func SinsVR(wg *models.ScrapeWG, updateSite bool, knownScenes []string, out chan
 	}
 	logScrapeFinished(scraperID, siteID)
 	return nil
+}
+
+func isSinsVRStudio(studio string) bool {
+	switch strings.TrimSpace(studio) {
+	case "By: SinsVR", "By: Billie Star", "By: Poisonio", "By: VRGirlz - Digital-Creators":
+		return true
+	default:
+		return false
+	}
 }
 
 func init() {

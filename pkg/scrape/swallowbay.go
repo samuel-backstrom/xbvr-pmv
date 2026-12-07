@@ -137,7 +137,3 @@ func SwallowBay(wg *models.ScrapeWG, updateSite bool, knownScenes []string, out 
 	logScrapeFinished(scraperID, siteID)
 	return nil
 }
-
-func init() {
-	registerScraper("swallowbay", "SwallowBay", "https://swallowbay.com/templates/swallowbay/images/favicons/apple-icon-180x180.png", "swallowbay.com", SwallowBay)
-}

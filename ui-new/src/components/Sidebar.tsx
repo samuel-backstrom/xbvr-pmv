@@ -1,21 +1,35 @@
 import { NavLink } from 'react-router-dom'
+import { useEffect, useState } from 'react'
 import {
-  Film, Users, FolderOpen, Settings, Search, Disc3,
-  PanelLeftClose, PanelLeftOpen, Activity, Database, ScanSearch,
+  Film, Users, FolderOpen, Settings, Search, Disc3, History, BarChart3, Trophy,
+  PanelLeftClose, PanelLeftOpen, Activity, Database, ScanSearch, LayoutDashboard,
+  RefreshCw, Globe, Compass, Sparkles,
 } from 'lucide-react'
 import { useAppStore } from '../store'
+import { useNarrowScreen } from '../lib/use-narrow-screen'
+import { getFilterPresets, type Playlist } from '../api/client'
 
 const navItems = [
-  { to: '/', icon: Film, label: 'Scenes' },
+  { to: '/home', icon: Compass, label: 'Discover' },
+  { to: '/dashboard', icon: LayoutDashboard, label: 'Dashboard' },
+  { to: '/scenes', icon: Film, label: 'Scenes' },
   { to: '/actors', icon: Users, label: 'Actors' },
+  { to: '/sites', icon: Globe, label: 'Sites' },
   { to: '/files', icon: FolderOpen, label: 'Files' },
   { to: '/pmv', icon: Disc3, label: 'PMV' },
+  { to: '/history', icon: History, label: 'Watch History' },
+  { to: '/library', icon: LayoutDashboard, label: 'Library Hub' },
+  { to: '/monthly-review', icon: Sparkles, label: 'Monthly Review' },
+  { to: '/statistics', icon: BarChart3, label: 'Statistics' },
+  { to: '/achievements', icon: Trophy, label: 'Achievements' },
   { to: '/settings', icon: Settings, label: 'Settings' },
   { to: '/logs', icon: Activity, label: 'Logs' },
 ]
 
 export default function Sidebar() {
-  const collapsed = useAppStore((s) => s.sidebarCollapsed)
+  const savedCollapsed = useAppStore((s) => s.sidebarCollapsed)
+  const narrow = useNarrowScreen()
+  const collapsed = savedCollapsed || narrow
   const toggle = useAppStore((s) => s.toggleSidebar)
   const openCmd = useAppStore((s) => s.openCommandPalette)
   const lockRescan = useAppStore((s) => s.lockRescan)
@@ -23,6 +37,16 @@ export default function Sidebar() {
   const lastRescanMessage = useAppStore((s) => s.lastRescanMessage)
   const lastScrapeMessage = useAppStore((s) => s.lastScrapeMessage)
   const runningScrapers = useAppStore((s) => s.runningScrapers)
+  const [pinnedPresets, setPinnedPresets] = useState<Playlist[]>([])
+
+  useEffect(() => {
+    const loadPinnedPresets = () => {
+      getFilterPresets().then((presets) => setPinnedPresets(presets.filter((preset) => preset.is_pinned))).catch(() => {})
+    }
+    loadPinnedPresets()
+    window.addEventListener('filter-presets-changed', loadPinnedPresets)
+    return () => window.removeEventListener('filter-presets-changed', loadPinnedPresets)
+  }, [])
 
   const statusItems = [
     {
@@ -103,10 +127,40 @@ export default function Sidebar() {
             {!collapsed && <span className="text-sm font-medium">{label}</span>}
           </NavLink>
         ))}
+        {!collapsed && pinnedPresets.length > 0 && (
+          <div className="pt-3">
+            <div className="px-3 pb-1 text-[10px] font-medium uppercase tracking-wider text-surface-500">Saved filters</div>
+            {pinnedPresets.slice(0, 6).map((preset) => (
+              <NavLink key={preset.id} to={`/scenes?${preset.search_params}`} className="block truncate rounded-lg px-3 py-2 text-sm text-surface-400 transition-colors hover:bg-surface-700/40 hover:text-surface-100">
+                {preset.name}
+              </NavLink>
+            ))}
+          </div>
+        )}
       </nav>
 
       {!collapsed && (
-        <div className="px-3 pb-3">
+        <div className="px-3 pb-3 space-y-3">
+          <div className="rounded-xl border border-surface-700/40 bg-surface-800/30 p-3 space-y-2">
+            <h3 className="text-[11px] uppercase tracking-wider text-surface-500 font-medium">Quick actions</h3>
+            <button
+              onClick={() => fetch('/api/task/rescan')}
+              disabled={lockRescan}
+              className="w-full flex items-center justify-center gap-2 rounded-lg bg-accent px-3 py-2 text-sm font-medium text-white transition-colors hover:bg-accent-hover disabled:opacity-60 disabled:cursor-wait"
+            >
+              <RefreshCw className={`w-4 h-4 ${lockRescan ? 'animate-spin' : ''}`} />
+              {lockRescan ? 'Rescan running...' : 'Rescan library'}
+            </button>
+            <button
+              onClick={() => fetch('/api/task/scrape')}
+              disabled={lockScrape}
+              className="w-full flex items-center justify-center gap-2 rounded-lg border border-surface-700/50 px-3 py-2 text-sm font-medium text-surface-300 transition-colors hover:bg-surface-700/50 hover:text-surface-100 disabled:opacity-60 disabled:cursor-wait"
+            >
+              <Globe className="w-4 h-4" />
+              {lockScrape ? 'Scrape running...' : 'Scrape sites'}
+            </button>
+          </div>
+
           <div className="rounded-xl border border-surface-700/40 bg-surface-800/30 p-3 space-y-2">
             <div className="flex items-center justify-between">
               <span className="text-[11px] uppercase tracking-wider text-surface-500 font-medium">Background</span>
@@ -132,7 +186,7 @@ export default function Sidebar() {
       )}
 
       {/* Collapse toggle */}
-      <div className="px-3 py-3 border-t border-surface-700/50">
+      <div className="hidden px-3 py-3 border-t border-surface-700/50 sm:block">
         <button
           onClick={toggle}
           className={`w-full flex items-center gap-2 rounded-lg text-surface-500

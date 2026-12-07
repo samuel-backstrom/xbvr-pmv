@@ -84,6 +84,11 @@ func (i DMSResource) getFile(req *restful.Request, resp *restful.Response) {
 		return
 	}
 
+	// Script, subtitle and HSP transfers must neither start nor finish a watch session.
+	if f.Type != "video" || req.Request.Method == http.MethodHead {
+		doNotTrack = "true"
+	}
+
 	switch f.Volume.Type {
 	case "local":
 		// Track current session

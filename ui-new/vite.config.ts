@@ -4,7 +4,7 @@ import react from '@vitejs/plugin-react'
 export default defineConfig({
   plugins: [react()],
   base: '/ui/',
-  publicDir: '../ui/public',
+  publicDir: 'public',
   server: {
     proxy: {
       '/api': 'http://localhost:9999',
@@ -16,7 +16,7 @@ export default defineConfig({
     },
   },
   build: {
-    outDir: '../ui/dist',
+    outDir: 'dist',
     emptyOutDir: true,
   },
 })

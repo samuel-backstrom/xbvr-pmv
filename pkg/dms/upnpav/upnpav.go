@@ -21,7 +21,7 @@ type Resource struct {
 type Container struct {
 	Object
 	XMLName    xml.Name `xml:"container"`
-	ChildCount int      `xml:"childCount,attr"`
+	ChildCount int      `xml:"childCount,attr,omitempty"`
 }
 
 type Item struct {

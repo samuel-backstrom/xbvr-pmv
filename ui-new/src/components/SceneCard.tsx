@@ -1,13 +1,30 @@
-import { useState } from 'react'
-import { Star, Clock, Scroll, Eye, Download, Loader2 } from 'lucide-react'
+import { useEffect, useMemo, useState } from 'react'
+import SceneGallerySlideshow, { sceneGalleryUrls } from './SceneGallerySlideshow'
+import { Star, Clock, Scroll, Eye, EyeOff, Download, Loader2, Bookmark, Timer, Heart } from 'lucide-react'
 import { useAppStore } from '../store'
-import { imageUrl, redownloadPMVScene, type Scene } from '../api/client'
+import { imageUrl, redownloadPMVScene, toggleSceneList, type Scene } from '../api/client'
 import { format, parseISO } from 'date-fns'
 
-export default function SceneCard({ scene }: { scene: Scene }) {
+export default function SceneCard({ scene, galleryOnHover = false }: { scene: Scene; galleryOnHover?: boolean }) {
+  const [hovered, setHovered] = useState(false)
+  const detailsOpen = useAppStore(state => state.selectedScene !== null)
+  const gallery = useMemo(() => sceneGalleryUrls(scene.images, scene.cover_url), [scene.images, scene.cover_url])
   const openDetail = useAppStore((s) => s.openSceneDetail)
+  const bumpSceneListRevision = useAppStore((s) => s.bumpSceneListRevision)
   const [redownloading, setRedownloading] = useState(false)
   const [redownloaded, setRedownloaded] = useState(false)
+  const [watchLater, setWatchLater] = useState(Boolean(scene.watchlist))
+  const [togglingWatchLater, setTogglingWatchLater] = useState(false)
+  const [hidden, setHidden] = useState(Boolean(scene.is_hidden))
+  const [togglingHidden, setTogglingHidden] = useState(false)
+
+  useEffect(() => {
+    setWatchLater(Boolean(scene.watchlist))
+  }, [scene.watchlist])
+
+  useEffect(() => {
+    setHidden(Boolean(scene.is_hidden))
+  }, [scene.is_hidden])
 
   const scriptCount = scene.file?.filter(f => f.type === 'script').length || 0
   const releaseDate = scene.release_date && scene.release_date !== '0001-01-01T00:00:00Z'
@@ -35,9 +52,45 @@ export default function SceneCard({ scene }: { scene: Scene }) {
     }
   }
 
+  const handleWatchLater = async (event: React.MouseEvent<HTMLButtonElement>) => {
+    event.stopPropagation()
+    if (togglingWatchLater) return
+
+    const next = !watchLater
+    setWatchLater(next)
+    setTogglingWatchLater(true)
+    try {
+      await toggleSceneList(scene.scene_id, 'watchlist')
+      bumpSceneListRevision(scene.id)
+    } catch {
+      setWatchLater(!next)
+    } finally {
+      setTogglingWatchLater(false)
+    }
+  }
+
+  const handleHidden = async (event: React.MouseEvent<HTMLButtonElement>) => {
+    event.stopPropagation()
+    if (togglingHidden) return
+
+    setTogglingHidden(true)
+    try {
+      const updated = await toggleSceneList(scene.scene_id, 'is_hidden')
+      setHidden(updated.is_hidden)
+      bumpSceneListRevision(scene.id)
+    } catch {
+      window.alert('Failed to change scene visibility. Please try again.')
+    } finally {
+      setTogglingHidden(false)
+    }
+  }
+
   return (
     <div
       onClick={() => openDetail(scene)}
+      onPointerEnter={event => { if (galleryOnHover && event.pointerType !== 'touch') setHovered(true) }}
+      onPointerLeave={() => setHovered(false)}
+      style={galleryOnHover ? { willChange: 'transform', backfaceVisibility: 'hidden' } : undefined}
       className="group glass rounded-xl overflow-hidden card-hover cursor-pointer"
     >
       {/* Image */}
@@ -45,10 +98,14 @@ export default function SceneCard({ scene }: { scene: Scene }) {
         <img
           src={imageUrl(scene.cover_url)}
           alt={scene.title}
-          className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
+          className={`w-full h-full object-cover ${galleryOnHover ? '' : 'transition-transform duration-500 group-hover:scale-105'}`}
           loading="lazy"
           onError={(e) => { (e.target as HTMLImageElement).src = '/ui/images/blank.png' }}
         />
+
+        {galleryOnHover && hovered && !detailsOpen && gallery.length > 0 && <div className="pointer-events-none absolute inset-0">
+            <SceneGallerySlideshow urls={gallery} paused={false} title={scene.title} fallback={null} />
+          </div>}
 
         {/* Gradient overlay */}
         <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/20 to-transparent
@@ -56,9 +113,19 @@ export default function SceneCard({ scene }: { scene: Scene }) {
 
         {/* Badges */}
         <div className="absolute bottom-2 left-2 right-2 flex flex-wrap items-end gap-1.5">
+          {hidden && (
+            <span className="badge bg-surface-700/80 text-surface-200 backdrop-blur-sm">
+              <EyeOff className="w-3 h-3" /> Hidden
+            </span>
+          )}
           {scene.is_watched && (
             <span className="badge bg-accent/80 text-white backdrop-blur-sm">
               <Eye className="w-3 h-3" /> Watched
+            </span>
+          )}
+          {scene.is_in_progress && (
+            <span className="badge bg-cyber-amber/80 text-surface-950 backdrop-blur-sm">
+              <Timer className="w-3 h-3" /> In Progress{typeof scene.watch_progress_percent === 'number' ? ` ${scene.watch_progress_percent}%` : ''}
             </span>
           )}
           {scene.is_scripted && (
@@ -74,12 +141,35 @@ export default function SceneCard({ scene }: { scene: Scene }) {
           )}
         </div>
 
-        {/* Availability indicator */}
-        {!scene.is_available && (
-          <div className="absolute top-2 right-2">
+        <div className="absolute top-2 right-2 flex flex-col items-end gap-2">
+          <button
+            type="button"
+            onClick={handleHidden}
+            disabled={togglingHidden}
+            title={hidden ? 'Unhide scene' : 'Hide scene'}
+            aria-label={hidden ? 'Unhide scene' : 'Hide scene'}
+            className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-black/65 text-surface-100 backdrop-blur-sm transition-colors hover:bg-surface-600 disabled:cursor-wait disabled:opacity-60"
+          >
+            {togglingHidden ? <Loader2 className="w-4 h-4 animate-spin" /> : hidden ? <Eye className="w-4 h-4" /> : <EyeOff className="w-4 h-4" />}
+          </button>
+          <button
+            type="button"
+            onClick={handleWatchLater}
+            disabled={togglingWatchLater}
+            title={watchLater ? 'Remove from Watch Later' : 'Add to Watch Later'}
+            className={`inline-flex h-8 w-8 items-center justify-center rounded-full backdrop-blur-sm transition-colors disabled:cursor-wait
+              ${watchLater
+                ? 'bg-cyber-amber/90 text-surface-950'
+                : 'bg-black/65 text-surface-100 hover:bg-cyber-amber/85 hover:text-surface-950'
+              }`}
+          >
+            <Bookmark className={`w-4 h-4 ${watchLater ? 'fill-current' : ''}`} />
+          </button>
+
+          {!scene.is_available && (
             <div className="w-2 h-2 rounded-full bg-surface-500" title="Not available" />
-          </div>
-        )}
+          )}
+        </div>
 
         {pmvURL && (
           <button
@@ -126,17 +216,26 @@ export default function SceneCard({ scene }: { scene: Scene }) {
           </div>
         )}
 
-        {scene.star_rating > 0 && (
-          <div className="flex items-center gap-1 mt-2">
-            {Array.from({ length: 5 }, (_, i) => (
-              <Star
-                key={i}
-                className={`w-3 h-3 ${i < scene.star_rating
-                  ? 'fill-cyber-amber text-cyber-amber'
-                  : 'text-surface-600'
-                }`}
-              />
-            ))}
+        {(scene.star_rating > 0 || scene.favourite) && (
+          <div className="flex items-center justify-between mt-2">
+            {scene.star_rating > 0 ? (
+              <div className="flex items-center gap-1">
+                {Array.from({ length: 5 }, (_, i) => (
+                  <Star
+                    key={i}
+                    className={`w-3 h-3 ${i < scene.star_rating
+                      ? 'fill-cyber-amber text-cyber-amber'
+                      : 'text-surface-600'
+                    }`}
+                  />
+                ))}
+              </div>
+            ) : <span />}
+            {scene.favourite && (
+              <span title="Favorite" className="text-surface-500">
+                <Heart className="w-4 h-4" />
+              </span>
+            )}
           </div>
         )}
       </div>

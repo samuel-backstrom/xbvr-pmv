@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/avast/retry-go/v4"
+	"github.com/jinzhu/gorm"
 )
 
 type File struct {
@@ -25,9 +26,10 @@ type File struct {
 	CreatedTime time.Time `json:"created_time" xbvrbackup:"created_time"`
 	UpdatedTime time.Time `json:"updated_time" xbvrbackup:"updated_time"`
 
-	Type    string `json:"type" xbvrbackup:"type"`
-	SceneID uint   `gorm:"index" json:"scene_id" xbvrbackup:"-"`
-	Scene   Scene  `json:"-" xbvrbackup:"-"`
+	Type              string `json:"type" xbvrbackup:"type"`
+	SceneID           uint   `gorm:"index" json:"scene_id" xbvrbackup:"-"`
+	Scene             Scene  `json:"-" xbvrbackup:"-"`
+	AutoMatchDisabled bool   `gorm:"not null;default:false" json:"-" xbvrbackup:"-"`
 
 	VideoWidth           int     `json:"video_width" xbvrbackup:"video_width"`
 	VideoHeight          int     `json:"video_height" xbvrbackup:"video_height"`
@@ -49,13 +51,50 @@ func (f *File) GetPath() string {
 	return filepath.Join(f.Path, f.Filename)
 }
 
+func UnmatchedFilesForAutoMatch(db *gorm.DB) *gorm.DB {
+	return db.Model(&File{}).Where("scene_id = 0 AND auto_match_disabled = ?", false)
+}
+
+// LinkAutomatically guards against a file being matched or excluded after it was discovered.
+func (f *File) LinkAutomatically(db *gorm.DB, sceneID uint) (bool, error) {
+	query := UnmatchedFilesForAutoMatch(db).Where("id = ?", f.ID)
+	if f.Type == "video" {
+		query = query.Where("EXISTS (SELECT 1 FROM scenes WHERE id = ? AND deleted_at IS NULL AND COALESCE(is_watched, 0) = 0)", sceneID)
+	}
+	result := query.Update("scene_id", sceneID)
+	if result.Error != nil || result.RowsAffected == 0 {
+		return false, result.Error
+	}
+	f.SceneID = sceneID
+	return true, nil
+}
+
+// SelectSceneScript replaces the active script after verifying it belongs to the scene.
+func SelectSceneScript(db *gorm.DB, sceneID, fileID uint) error {
+	tx := db.Begin()
+	if tx.Error != nil {
+		return tx.Error
+	}
+	defer tx.Rollback()
+
+	scripts := tx.Model(&File{}).Where("scene_id = ? AND type = ?", sceneID, "script")
+	var selected File
+	if err := scripts.Select("id").Where("id = ?", fileID).First(&selected).Error; err != nil {
+		return err
+	}
+	if err := scripts.UpdateColumn("is_selected_script", gorm.Expr("CASE WHEN id = ? THEN 1 ELSE 0 END", fileID)).Error; err != nil {
+		return err
+	}
+	return tx.Commit().Error
+}
+
 func (f *File) Save() error {
 	db, _ := GetDB()
 	defer db.Close()
 
 	var err error = retry.Do(
 		func() error {
-			err := db.Save(&f).Error
+			err := db.Omit("auto_match_disabled", "is_selected_script").Save(&f).Error
 			if err != nil {
 				return err
 			}

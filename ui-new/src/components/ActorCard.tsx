@@ -12,9 +12,11 @@ export default function ActorCard({ actor }: { actor: Actor }) {
   const sceneCount = actor.scenes?.length || 0
 
   return (
-    <div
+    <button
+      type="button"
       onClick={() => openDetail(actor)}
-      className="group glass rounded-xl overflow-hidden card-hover cursor-pointer"
+      className="group glass w-full overflow-hidden rounded-xl text-left card-hover cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
+      aria-label={`Open ${actor.name}`}
     >
       {/* Image */}
       <div className="relative aspect-[3/4] overflow-hidden">
@@ -67,6 +69,6 @@ export default function ActorCard({ actor }: { actor: Actor }) {
           )}
         </div>
       )}
-    </div>
+    </button>
   )
 }
