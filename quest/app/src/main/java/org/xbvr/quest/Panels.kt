@@ -6,11 +6,15 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
+import android.text.Editable
 import android.text.InputType
 import android.text.TextUtils
+import android.text.TextWatcher
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.Button
 import android.widget.EditText
@@ -175,13 +179,47 @@ internal class LibraryPanel(root: FrameLayout) {
         }
     }
 
+    data class SearchInput(val text: String, val edit: (String) -> Unit, val submit: () -> Unit)
+
     fun catalogPage(title: String, pageNumber: Int, hasScenes: Boolean, home: () -> Unit,
-                    previous: (() -> Unit)?, next: (() -> Unit)?) {
+                    previous: (() -> Unit)?, next: (() -> Unit)?, search: SearchInput? = null) {
         clear()
         toolbar.addSpaced(context.button("Home", action = home), horizontal = true)
-        body.addSpaced(context.label(title, 24f, bold = true))
+        if (search == null) {
+            body.addSpaced(context.label(title, 24f, bold = true))
+        } else {
+            searchField(search)
+        }
         if (hasScenes) cardGrid()
         pageControls("Page $pageNumber", previous, next)
+    }
+
+    private fun searchField(search: SearchInput) {
+        val row = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
+        val input = field("Search the library", "Title, performer, or studio", InputType.TYPE_TEXT_VARIATION_NORMAL)
+        input.setText(search.text)
+        input.setSelection(input.length())
+        input.imeOptions = EditorInfo.IME_ACTION_SEARCH
+        input.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(text: CharSequence, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(text: CharSequence, start: Int, before: Int, count: Int) = search.edit(text.toString())
+            override fun afterTextChanged(text: Editable) = Unit
+        })
+        val submit = {
+            context.getSystemService(InputMethodManager::class.java)?.hideSoftInputFromWindow(input.windowToken, 0)
+            search.submit()
+        }
+        input.setOnEditorActionListener { _, action, event ->
+            val enter = event?.keyCode == KeyEvent.KEYCODE_ENTER || event?.keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER
+            val handled = action == EditorInfo.IME_ACTION_SEARCH || enter
+            if (handled && (event == null || event.action == KeyEvent.ACTION_UP)) submit()
+            handled
+        }
+        row.addView(input, LinearLayout.LayoutParams(0, context.dp(42), 1f).apply {
+            marginEnd = context.dp(10)
+        })
+        row.addView(context.button("Search", primary = true, action = submit))
+        body.addSpaced(row)
     }
 
     fun browseState(text: String, retry: (() -> Unit)? = null) {
