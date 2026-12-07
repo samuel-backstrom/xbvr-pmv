@@ -105,8 +105,9 @@ func (i questLibraryResource) catalog(req *restful.Request, resp *restful.Respon
 		return
 	}
 	defer db.Close()
+	hidden := req.QueryParameter("hidden") == "true"
 	var scenes []models.Scene
-	if err := db.Select("id, title, cover_url, duration").Where("is_hidden = ?", false).
+	if err := db.Select("id, title, cover_url, duration").Where("is_hidden = ?", hidden).
 		Order("release_date DESC, id ASC").Limit(limit + 1).Offset(offset).Find(&scenes).Error; err != nil {
 		writeQuestLibraryError(resp, err)
 		return

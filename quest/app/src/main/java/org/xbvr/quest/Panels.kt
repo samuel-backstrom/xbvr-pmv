@@ -175,10 +175,13 @@ internal class LibraryPanel(root: FrameLayout) {
         }
     }
 
-    fun catalogPage(title: String, pageNumber: Int, hasScenes: Boolean, home: () -> Unit,
-                    previous: (() -> Unit)?, next: (() -> Unit)?) {
+    fun catalogPage(title: String, pageNumber: Int, hasScenes: Boolean, home: (() -> Unit)?,
+                    previous: (() -> Unit)?, next: (() -> Unit)?, catalogAction: Pair<String, () -> Unit>? = null) {
         clear()
-        toolbar.addSpaced(context.button("Home", action = home), horizontal = true)
+        home?.let { toolbar.addSpaced(context.button("Home", action = it), horizontal = true) }
+        catalogAction?.let { (label, action) ->
+            toolbar.addSpaced(context.button(label, action = action), horizontal = true)
+        }
         body.addSpaced(context.label(title, 24f, bold = true))
         if (hasScenes) cardGrid()
         pageControls("Page $pageNumber", previous, next)

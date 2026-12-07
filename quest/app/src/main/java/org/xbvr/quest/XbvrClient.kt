@@ -36,9 +36,10 @@ internal class XbvrClient(server: String, private val username: String, private 
     val endpoint: URI = normalizeEndpoint(server)
     private val serverRoot = endpoint.resolve("../")
 
-    fun catalog(offset: Int = 0, limit: Int = 6): CatalogPage {
+    fun catalog(offset: Int = 0, limit: Int = 6, hidden: Boolean = false): CatalogPage {
         require(offset >= 0 && limit in 1..100)
-        val data = request(endpoint.resolve("quest/catalog?offset=$offset&limit=$limit"))
+        val visibility = if (hidden) "&hidden=true" else ""
+        val data = request(endpoint.resolve("quest/catalog?offset=$offset&limit=$limit$visibility"))
         val scenes = data.getJSONArray("scenes").objects().map { scene ->
             CatalogScene(
                 scene.getLong("id"),
