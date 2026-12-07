@@ -852,6 +852,15 @@ func QuerySceneSummaries(r RequestSceneList) []SceneSummary {
 	return summaries
 }
 
+// FilterScenesInProgress applies XBVR's unfinished playback rule to scene queries.
+func FilterScenesInProgress(db *gorm.DB, inProgress bool) *gorm.DB {
+	condition := "(scenes.is_watched = 0 AND EXISTS (SELECT 1 FROM histories WHERE histories.scene_id = scenes.id GROUP BY histories.scene_id HAVING SUM(histories.duration) >= ?))"
+	if !inProgress {
+		condition = "NOT " + condition
+	}
+	return db.Where(condition, InProgressWatchThresholdSeconds)
+}
+
 func queryScenes(db *gorm.DB, r RequestSceneList) (*gorm.DB, *gorm.DB) {
 	// get config, can't reference config directly due to circular package references
 	config := getConfig(db)
@@ -863,12 +872,7 @@ func queryScenes(db *gorm.DB, r RequestSceneList) (*gorm.DB, *gorm.DB) {
 	}
 
 	if r.IsInProgress.Present() {
-		inProgress := "(scenes.is_watched = 0 AND EXISTS (SELECT 1 FROM histories WHERE histories.scene_id = scenes.id GROUP BY histories.scene_id HAVING SUM(histories.duration) >= ?))"
-		if r.IsInProgress.OrElse(true) {
-			tx = tx.Where(inProgress, InProgressWatchThresholdSeconds)
-		} else {
-			tx = tx.Where("NOT "+inProgress, InProgressWatchThresholdSeconds)
-		}
+		tx = FilterScenesInProgress(tx, r.IsInProgress.OrElse(true))
 	}
 
 	if r.PrivateTag.Present() && strings.TrimSpace(r.PrivateTag.OrElse("")) != "" {

@@ -35,11 +35,19 @@ internal data class Scene(
 internal class XbvrClient(server: String, private val username: String, private val password: String) {
     val endpoint: URI = normalizeEndpoint(server)
     private val serverRoot = endpoint.resolve("../")
+    private val bookmarkServer = URI(
+        endpoint.scheme, null, endpoint.host.lowercase(), effectivePort(endpoint),
+        endpoint.path, null, null,
+    ).normalize().toASCIIString()
 
-    fun catalog(offset: Int = 0, limit: Int = 6, hidden: Boolean = false): CatalogPage {
+    fun bookmarkKey(stream: Stream): String? =
+        stream.version?.let { "$bookmarkServer|$it" }
+
+    fun catalog(offset: Int = 0, limit: Int = 6, hidden: Boolean = false, view: String? = null): CatalogPage {
         require(offset >= 0 && limit in 1..100)
         val visibility = if (hidden) "&hidden=true" else ""
-        val data = request(endpoint.resolve("quest/catalog?offset=$offset&limit=$limit$visibility"))
+        val filter = view?.let { "&view=$it" }.orEmpty()
+        val data = request(endpoint.resolve("quest/catalog?offset=$offset&limit=$limit$visibility$filter"))
         val scenes = data.getJSONArray("scenes").objects().map { scene ->
             CatalogScene(
                 scene.getLong("id"),

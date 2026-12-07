@@ -50,7 +50,8 @@ import java.net.HttpURLConnection
 import java.net.URI
 import kotlin.math.atan2
 
-internal enum class CatalogDestination(val title: String, val emptyMessage: String) {
+internal enum class CatalogDestination(val title: String, val emptyMessage: String, val view: String? = null) {
+    CONTINUE_WATCHING("Continue Watching", "There are no unfinished scenes.", view = "in-progress"),
     ALL_SCENES("All Scenes", "There are no scenes in this catalog."),
     HIDDEN("Hidden", "There are no hidden scenes."),
 }
@@ -63,6 +64,7 @@ class QuestActivity : AppSystemActivity() {
         override fun sizeOf(key: URI, value: Bitmap) = value.allocationByteCount
     }
     private val preferences by lazy { getSharedPreferences("xbvr_connection", MODE_PRIVATE) }
+    private val playbackPreferences by lazy { getSharedPreferences("xbvr_playback_bookmarks", MODE_PRIVATE) }
     private var libraryEntity: Entity? = null
     private var controlsEntity: Entity? = null
     private var videoEntity: Entity? = null
@@ -92,7 +94,9 @@ class QuestActivity : AppSystemActivity() {
         val ordinaryCatalog: CatalogLocation? = null,
     )
 
-    private data class Playback(val title: String, val stream: Stream, val format: VideoFormat)
+    private data class Playback(
+        val title: String, val stream: Stream, val format: VideoFormat, val bookmark: PlaybackBookmark?,
+    )
 
     override fun registerFeatures(): List<SpatialFeature> = listOf(VRFeature(this)) + developmentFeatures()
 
@@ -215,7 +219,9 @@ class QuestActivity : AppSystemActivity() {
     }
 
     private fun openCatalog(destination: CatalogDestination) {
-        if (catalog.destination != destination) catalog = CatalogLocation(destination)
+        if (catalog.destination != destination || destination == CatalogDestination.CONTINUE_WATCHING) {
+            catalog = CatalogLocation(destination)
+        }
         renderCatalog()
     }
 
@@ -233,6 +239,7 @@ class QuestActivity : AppSystemActivity() {
                     offset = location.offset,
                     limit = PAGE_SIZE,
                     hidden = location.destination == CatalogDestination.HIDDEN,
+                    view = location.destination.view,
                 )
             }
             page.fold(
@@ -367,7 +374,7 @@ class QuestActivity : AppSystemActivity() {
                 return@launch
             }
             val artwork = panel.details(scene, back = ::returnToCatalog) { stream, format ->
-                beginPlayback(Playback(scene.title, stream, format))
+                beginPlayback(Playback(scene.title, stream, format, loadBookmark(stream)))
             }
             loadArtwork(artwork, scene.thumbnail)
         }
@@ -401,6 +408,16 @@ class QuestActivity : AppSystemActivity() {
         }
         is IOException -> error.message ?: "Could not read the XBVR response."
         else -> "That address did not return an XBVR response."
+    }
+
+    private fun loadBookmark(stream: Stream): PlaybackBookmark? {
+        val key = client?.bookmarkKey(stream) ?: return null
+        val position = playbackPreferences.getLong(key, -1).takeIf { it >= 0 }
+        return PlaybackBookmark(position) { positionMs ->
+            val editor = playbackPreferences.edit()
+            if (positionMs == null) editor.remove(key) else editor.putLong(key, positionMs)
+            editor.apply()
+        }
     }
 
     private fun beginPlayback(playback: Playback) {
@@ -444,6 +461,13 @@ class QuestActivity : AppSystemActivity() {
         player = ExoPlayer.Builder(this).build().apply {
             setVideoSurface(surface)
             addListener(object : Player.Listener {
+                override fun onPlaybackStateChanged(playbackState: Int) {
+                    when (playbackState) {
+                        Player.STATE_READY -> playback.bookmark?.onReady()
+                        Player.STATE_ENDED -> playback.bookmark?.onEnded()
+                    }
+                }
+
                 override fun onPlayerError(error: PlaybackException) {
                     playbackError = when (error.errorCode) {
                         PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
@@ -454,7 +478,9 @@ class QuestActivity : AppSystemActivity() {
                     updateControls()
                 }
             })
-            setMediaItem(MediaItem.fromUri(playback.stream.url.toASCIIString()))
+            val item = MediaItem.fromUri(playback.stream.url.toASCIIString())
+            val startPosition = playback.bookmark?.startPositionMs
+            if (startPosition == null) setMediaItem(item) else setMediaItem(item, startPosition)
             prepare()
             playWhenReady = true
         }
@@ -464,6 +490,7 @@ class QuestActivity : AppSystemActivity() {
         val active = player ?: return
         if (active.playWhenReady && active.playbackState != Player.STATE_ENDED) {
             active.pause()
+            savePlaybackPosition()
         } else {
             if (active.playbackState == Player.STATE_ENDED) active.seekTo(0)
             active.play()
@@ -475,7 +502,13 @@ class QuestActivity : AppSystemActivity() {
         val active = player ?: return
         if (active.isCurrentMediaItemSeekable && active.duration > 0) {
             active.seekTo(active.duration * progress / 1000)
+            savePlaybackPosition()
         }
+    }
+
+    private fun savePlaybackPosition() {
+        val active = player ?: return
+        if (active.playerError == null) activePlayback?.bookmark?.record(active.currentPosition)
     }
 
     private fun updateControls() {
@@ -496,6 +529,7 @@ class QuestActivity : AppSystemActivity() {
 
     private fun stopPlayback() {
         playbackClock?.cancel()
+        savePlaybackPosition()
         player?.release()
         player = null
         videoEntity?.destroy()
@@ -547,6 +581,7 @@ class QuestActivity : AppSystemActivity() {
             SessionState.VISIBLE -> {
                 resumeAfterFocus = player?.playWhenReady == true
                 player?.pause()
+                savePlaybackPosition()
             }
             SessionState.FOCUSED -> {
                 if (resumeAfterFocus) player?.play()
@@ -558,6 +593,7 @@ class QuestActivity : AppSystemActivity() {
 
     override fun onPause() {
         player?.pause()
+        savePlaybackPosition()
         super.onPause()
     }
 

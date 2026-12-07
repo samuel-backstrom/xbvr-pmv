@@ -105,10 +105,19 @@ func (i questLibraryResource) catalog(req *restful.Request, resp *restful.Respon
 		return
 	}
 	defer db.Close()
-	hidden := req.QueryParameter("hidden") == "true"
+	view := req.QueryParameter("view")
+	hidden := view != "in-progress" && req.QueryParameter("hidden") == "true"
+	query := db.Select("id, title, cover_url, duration").Where("is_hidden = ?", hidden)
+	switch view {
+	case "in-progress":
+		query = models.FilterScenesInProgress(query, true).
+			Where("last_opened > '0001-01-01 00:00:00+00:00'").Order("last_opened DESC")
+	default:
+		query = query.Order("release_date DESC")
+	}
+
 	var scenes []models.Scene
-	if err := db.Select("id, title, cover_url, duration").Where("is_hidden = ?", hidden).
-		Order("release_date DESC, id ASC").Limit(limit + 1).Offset(offset).Find(&scenes).Error; err != nil {
+	if err := query.Order("id ASC").Limit(limit + 1).Offset(offset).Find(&scenes).Error; err != nil {
 		writeQuestLibraryError(resp, err)
 		return
 	}
