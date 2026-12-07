@@ -8,13 +8,17 @@ import java.net.URI
 
 internal data class Collection(val name: String, val entries: List<URI>)
 
+internal data class CatalogScene(val id: Long, val title: String, val thumbnail: URI?, val durationMs: Long)
+internal data class CatalogPage(val scenes: List<CatalogScene>, val nextOffset: Int?)
+internal class XbvrHttpException(val status: Int) : IOException("XBVR returned HTTP $status.")
+
 internal enum class VideoFormat(val label: String) {
     FLAT("Flat"), VR180_MONO("VR180 mono"), VR180_SBS("VR180 side by side"),
     VR360_MONO("VR360 mono"), VR360_TB("VR360 top and bottom"),
     UNKNOWN("Choose projection"), UNSUPPORTED("Unsupported projection")
 }
 
-internal data class Stream(val url: URI, val name: String)
+internal data class Stream(val url: URI, val name: String, val format: VideoFormat, val version: String? = null)
 
 internal data class Scene(
     val title: String,
@@ -22,10 +26,67 @@ internal data class Scene(
     val durationMs: Long,
     val format: VideoFormat,
     val streams: List<Stream>,
+    val description: String = "",
+    val studio: String = "",
+    val performers: List<String> = emptyList(),
+    val dateReleased: String = "",
 )
 
 internal class XbvrClient(server: String, private val username: String, private val password: String) {
     val endpoint: URI = normalizeEndpoint(server)
+    private val serverRoot = endpoint.resolve("../")
+
+    fun catalog(offset: Int = 0, limit: Int = 6): CatalogPage {
+        require(offset >= 0 && limit in 1..100)
+        val data = request(endpoint.resolve("quest/catalog?offset=$offset&limit=$limit"))
+        val scenes = data.getJSONArray("scenes").objects().map { scene ->
+            CatalogScene(
+                scene.getLong("id"),
+                scene.optString("title").ifBlank { "Untitled scene" },
+                resolveLibraryAsset(scene.optString("thumbnailImage")),
+                scene.optLong("duration"),
+            )
+        }.toList()
+        val nextOffset = if (data.isNull("nextOffset")) null else data.getInt("nextOffset")
+        if (nextOffset != null && nextOffset <= offset) throw IOException("XBVR returned an invalid catalog page.")
+        return CatalogPage(scenes, nextOffset)
+    }
+
+    fun scene(id: Long): Scene {
+        require(id > 0) { "Invalid XBVR scene ID." }
+        val data = request(endpoint.resolve("quest/scenes/$id"))
+        val streams = data.getJSONArray("media").objects().flatMap { media ->
+            media.optJSONArray("sources").objects().mapNotNull { source ->
+                val url = resolveLibraryAsset(source.optString("url")) ?: return@mapNotNull null
+                if (!DMS_FILE_PATH.matches(serverRoot.relativize(url).rawPath)) return@mapNotNull null
+                Stream(
+                    url, media.optString("name").ifBlank { "Video" },
+                    localVideoFormat(source.optString("videoProjection")),
+                    source.optString("version").ifBlank { null },
+                )
+            }
+        }.distinctBy { it.url }.toList()
+        val performers = data.optJSONArray("performers") ?: JSONArray()
+        return Scene(
+            title = data.optString("title").ifBlank { "Untitled scene" },
+            thumbnail = resolveLibraryAsset(data.optString("thumbnailImage")),
+            durationMs = data.optLong("duration"),
+            format = streams.firstOrNull()?.format ?: VideoFormat.UNKNOWN,
+            streams = streams,
+            description = data.optString("description"),
+            studio = data.optString("studio"),
+            performers = List(performers.length()) { performers.getString(it) },
+            dateReleased = data.optString("dateReleased"),
+        )
+    }
+
+    private fun resolveLibraryAsset(url: String): URI? {
+        // The Quest route returns paths relative to XBVR's root. Keep the configured proxy prefix.
+        val path = if (url.startsWith('/') && !url.startsWith("//")) url.drop(1) else url
+        return resolve(serverRoot, path)?.takeIf { uri ->
+            sameOrigin(uri) && uri.rawFragment == null && !serverRoot.relativize(uri).isAbsolute
+        }
+    }
 
     fun library(): List<Collection> {
         val data = request(endpoint)
@@ -42,27 +103,32 @@ internal class XbvrClient(server: String, private val username: String, private 
         require(isApiEntry(entry)) { "Invalid XBVR scene link." }
         val data = request(entry, playback)
         val title = data.optString("title").ifBlank { "Untitled video" }
+        val format = videoFormat(data.optString("projection"), data.optString("stereo"))
         val streams = data.optJSONArray("media").objects().flatMap { media ->
             media.optJSONArray("sources").objects().mapNotNull { source ->
-                val url = resolve(entry, source.optString("url")) ?: return@mapNotNull null
-                Stream(url, media.optString("name").ifBlank { "Video" })
+                val url = resolve(entry, source.optString("url"))?.takeIf(::sameOrigin) ?: return@mapNotNull null
+                Stream(url, media.optString("name").ifBlank { "Video" }, format)
             }
         }.distinctBy { it.url }.toList()
         return Scene(
             title,
             resolve(entry, data.optString("thumbnailImage")),
             data.optLong("duration"),
-            videoFormat(data.optString("projection"), data.optString("stereo")),
+            format,
             streams,
+            description = data.optString("description"),
+            dateReleased = data.optString("dateReleased"),
         )
     }
 
     private fun isApiEntry(uri: URI): Boolean {
         val remainder = uri.rawPath.removePrefix(endpoint.rawPath)
-        return uri.scheme == endpoint.scheme && uri.host.equals(endpoint.host, ignoreCase = true) &&
-            effectivePort(uri) == effectivePort(endpoint) && uri.rawUserInfo == null &&
-            uri.rawPath.startsWith(endpoint.rawPath) && ENTRY_PATTERN.matches(remainder)
+        return sameOrigin(uri) && uri.rawPath.startsWith(endpoint.rawPath) && ENTRY_PATTERN.matches(remainder)
     }
+
+    private fun sameOrigin(uri: URI): Boolean =
+        uri.scheme == endpoint.scheme && uri.host.equals(endpoint.host, ignoreCase = true) &&
+            effectivePort(uri) == effectivePort(endpoint) && uri.rawUserInfo == null
 
     private fun request(uri: URI, playback: Boolean? = null): JSONObject {
         val connection = uri.toURL().openConnection() as HttpURLConnection
@@ -80,7 +146,7 @@ internal class XbvrClient(server: String, private val username: String, private 
             connection.doOutput = true
             connection.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
             val status = connection.responseCode
-            if (status !in 200..299) throw IOException("XBVR returned HTTP $status.")
+            if (status !in 200..299) throw XbvrHttpException(status)
             val body = connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
             if (body.isBlank()) throw IOException("XBVR returned an empty response. Check that DeoVR/HereSphere is enabled.")
             val data = JSONObject(body)
@@ -96,6 +162,7 @@ internal class XbvrClient(server: String, private val username: String, private 
 
     companion object {
         private val ENTRY_PATTERN = Regex("(?:file/)?[0-9]+/?")
+        private val DMS_FILE_PATH = Regex("api/dms/file/[1-9][0-9]*")
 
         fun normalizeEndpoint(server: String): URI {
             val address = server.trim()
@@ -127,6 +194,16 @@ internal class XbvrClient(server: String, private val username: String, private 
             for (index in 0 until (this@objects?.length() ?: 0)) {
                 this@objects?.optJSONObject(index)?.let { yield(it) }
             }
+        }
+
+        private fun localVideoFormat(projection: String): VideoFormat = when (projection) {
+            "flat" -> VideoFormat.FLAT
+            "180_mono" -> VideoFormat.VR180_MONO
+            "180_sbs" -> VideoFormat.VR180_SBS
+            "360_mono" -> VideoFormat.VR360_MONO
+            "360_tb" -> VideoFormat.VR360_TB
+            "" -> VideoFormat.UNKNOWN
+            else -> VideoFormat.UNSUPPORTED
         }
 
         private fun videoFormat(projection: String, stereo: String): VideoFormat = when (projection.lowercase()) {

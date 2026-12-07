@@ -197,6 +197,7 @@ func (i HeresphereResource) WebService() *restful.WebService {
 		Writes(DeoScene{}))
 	ws.Route(ws.POST("/event/{scene-id}").To(i.postHeresphereEvent).
 		Metadata(restfulspec.KeyOpenAPITags, tags))
+	questLibraryResource{openDB: models.GetDB}.routes(ws)
 	return ws
 }
 
@@ -1324,8 +1325,12 @@ func getTrackAssignment(name string, trackAssignments *[]string) int {
 }
 
 func getHeresphereThumbnailURL(req *restful.Request, scene models.Scene) string {
+	return getProto(req) + "://" + req.Request.Host + getHeresphereThumbnailPath(scene)
+}
+
+func getHeresphereThumbnailPath(scene models.Scene) string {
 	if strings.TrimSpace(scene.CoverURL) == "" {
-		return getProto(req) + "://" + req.Request.Host + "/ui/images/blank.png"
+		return "/ui/images/blank.png"
 	}
 
 	// HereSphere can reuse page tiles when an image fails to load. Keep the
@@ -1337,7 +1342,7 @@ func getHeresphereThumbnailURL(req *restful.Request, scene models.Scene) string 
 	// Keep a version marker in the path so clients that cached the previous
 	// proxy response do not keep using it after the thumbnail route changes.
 	filename := fmt.Sprintf("scene-cover-v2-%d-%x.jpg", scene.ID, coverHash[:6])
-	return getProto(req) + "://" + req.Request.Host + "/imghm/" + fmt.Sprint(scene.ID) + "/" + filename
+	return fmt.Sprintf("/imghm/%d/%s", scene.ID, filename)
 }
 
 func (fs *StringOrInt) UnmarshalJSON(data []byte) error {
