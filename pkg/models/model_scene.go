@@ -201,6 +201,9 @@ func (i *Scene) Save() error {
 	return nil
 }
 
+// WatchLaterQueueOrder is the display order of XBVR's Watch Later queue.
+const WatchLaterQueueOrder = "CASE WHEN queue_position = 0 THEN 1 ELSE 0 END, queue_position asc, added_date desc"
+
 func (i *Scene) SetWatchLater(db *gorm.DB, saved bool) error {
 	position := 0
 	if saved {
@@ -1313,7 +1316,7 @@ func queryScenes(db *gorm.DB, r RequestSceneList) (*gorm.DB, *gorm.DB) {
 			Where("last_opened > '0001-01-01 00:00:00+00:00'").
 			Order("last_opened asc")
 	case "queue_asc":
-		tx = tx.Order("CASE WHEN queue_position = 0 THEN 1 ELSE 0 END, queue_position asc, added_date desc")
+		tx = tx.Order(WatchLaterQueueOrder)
 	case "queue_desc":
 		tx = tx.Order("CASE WHEN queue_position = 0 THEN 1 ELSE 0 END, queue_position desc, added_date desc")
 	case "scene_added_desc":

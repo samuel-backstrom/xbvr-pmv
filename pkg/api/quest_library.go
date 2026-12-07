@@ -1,9 +1,11 @@
 package api
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"strconv"
@@ -44,6 +46,7 @@ type questSceneDetails struct {
 	Studio       string       `json:"studio,omitempty"`
 	Performers   []string     `json:"performers,omitempty"`
 	DateReleased string       `json:"dateReleased,omitempty"`
+	WatchLater   bool         `json:"watchLater"`
 	Media        []questMedia `json:"media"`
 }
 
@@ -61,6 +64,7 @@ type questSource struct {
 func (i questLibraryResource) routes(ws *restful.WebService) {
 	ws.Route(ws.POST("/quest/catalog").Filter(questPlayerAuth).To(i.catalog).Writes(questCatalogPage{}))
 	ws.Route(ws.POST("/quest/scenes/{id}").Filter(questPlayerAuth).To(i.scene).Writes(questSceneDetails{}))
+	ws.Route(ws.POST("/quest/scenes/{id}/watch-later").Filter(questPlayerAuth).To(i.watchLater).Writes(questWatchLaterResponse{}))
 }
 
 func questPlayerAuth(req *restful.Request, resp *restful.Response, chain *restful.FilterChain) {
@@ -68,14 +72,15 @@ func questPlayerAuth(req *restful.Request, resp *restful.Response, chain *restfu
 		resp.WriteErrorString(http.StatusServiceUnavailable, "Enable DeoVR/HereSphere in XBVR.")
 		return
 	}
+	req.Request.Body = http.MaxBytesReader(resp.ResponseWriter, req.Request.Body, 16*1024)
 	if !isDeoAuthEnabled() {
 		chain.ProcessFilter(req, resp)
 		return
 	}
 
 	var credentials HereSphereAuthRequest
-	body := http.MaxBytesReader(resp.ResponseWriter, req.Request.Body, 16*1024)
-	if err := json.NewDecoder(body).Decode(&credentials); err != nil || credentials.Username == "" || credentials.Password == "" {
+	body, err := io.ReadAll(req.Request.Body)
+	if err != nil || json.Unmarshal(body, &credentials) != nil || credentials.Username == "" || credentials.Password == "" {
 		resp.WriteEntity(HeresphereLibrary{Access: 0})
 		return
 	}
@@ -84,6 +89,7 @@ func questPlayerAuth(req *restful.Request, resp *restful.Response, chain *restfu
 		resp.WriteEntity(HeresphereLibrary{Access: -1})
 		return
 	}
+	req.Request.Body = io.NopCloser(bytes.NewReader(body))
 	chain.ProcessFilter(req, resp)
 }
 
@@ -108,10 +114,15 @@ func (i questLibraryResource) catalog(req *restful.Request, resp *restful.Respon
 	view := req.QueryParameter("view")
 	hidden := view != "in-progress" && req.QueryParameter("hidden") == "true"
 	query := db.Select("id, title, cover_url, duration").Where("is_hidden = ?", hidden)
+	if term := strings.TrimSpace(req.QueryParameter("q")); term != "" {
+		query = query.Scopes(questSceneSearch(term))
+	}
 	switch view {
 	case "in-progress":
 		query = models.FilterScenesInProgress(query, true).
 			Where("last_opened > '0001-01-01 00:00:00+00:00'").Order("last_opened DESC")
+	case "watch-later":
+		query = query.Where("watchlist = ?", true).Order(models.WatchLaterQueueOrder)
 	default:
 		query = query.Order("release_date DESC")
 	}
@@ -132,6 +143,18 @@ func (i questLibraryResource) catalog(req *restful.Request, resp *restful.Respon
 		page.Scenes = append(page.Scenes, summarizeQuestScene(scene))
 	}
 	resp.WriteEntity(page)
+}
+
+func questSceneSearch(term string) func(*gorm.DB) *gorm.DB {
+	return func(query *gorm.DB) *gorm.DB {
+		return query.Where(`(INSTR(LOWER(scenes.title), LOWER(?)) > 0
+			OR INSTR(LOWER(scenes.studio), LOWER(?)) > 0
+			OR EXISTS (
+				SELECT 1 FROM scene_cast JOIN actors ON actors.id = scene_cast.actor_id
+				WHERE scene_cast.scene_id = scenes.id
+				AND INSTR(LOWER(actors.name), LOWER(?)) > 0
+			))`, term, term, term)
+	}
 }
 
 func (i questLibraryResource) scene(req *restful.Request, resp *restful.Response) {
@@ -172,6 +195,7 @@ func (i questLibraryResource) scene(req *restful.Request, resp *restful.Response
 		Access:            1,
 		Description:       scene.Synopsis,
 		Studio:            scene.Studio,
+		WatchLater:        scene.Watchlist,
 		Media:             make([]questMedia, 0, len(files)),
 	}
 	if scene.ReleaseDate.Year() > 1900 {

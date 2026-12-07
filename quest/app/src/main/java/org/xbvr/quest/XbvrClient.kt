@@ -5,11 +5,13 @@ import org.json.JSONObject
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URI
+import java.net.URLEncoder
 
 internal data class Collection(val name: String, val entries: List<URI>)
 
 internal data class CatalogScene(val id: Long, val title: String, val thumbnail: URI?, val durationMs: Long)
 internal data class CatalogPage(val scenes: List<CatalogScene>, val nextOffset: Int?)
+internal data class WatchLaterUpdate(val scene: Scene?, val failure: Throwable?)
 internal class XbvrHttpException(val status: Int) : IOException("XBVR returned HTTP $status.")
 
 internal enum class VideoFormat(val label: String) {
@@ -30,6 +32,7 @@ internal data class Scene(
     val studio: String = "",
     val performers: List<String> = emptyList(),
     val dateReleased: String = "",
+    val watchLater: Boolean? = null,
 )
 
 internal class XbvrClient(server: String, private val username: String, private val password: String) {
@@ -43,11 +46,21 @@ internal class XbvrClient(server: String, private val username: String, private 
     fun bookmarkKey(stream: Stream): String? =
         stream.version?.let { "$bookmarkServer|$it" }
 
-    fun catalog(offset: Int = 0, limit: Int = 6, hidden: Boolean = false, view: String? = null): CatalogPage {
+    fun catalog(
+        offset: Int = 0,
+        limit: Int = 6,
+        hidden: Boolean = false,
+        query: String = "",
+        view: String? = null,
+    ): CatalogPage {
         require(offset >= 0 && limit in 1..100)
-        val visibility = if (hidden) "&hidden=true" else ""
-        val filter = view?.let { "&view=$it" }.orEmpty()
-        val data = request(endpoint.resolve("quest/catalog?offset=$offset&limit=$limit$visibility$filter"))
+        val parameters = buildString {
+            append("offset=$offset&limit=$limit")
+            if (hidden) append("&hidden=true")
+            if (query.isNotBlank()) append("&q=${URLEncoder.encode(query, Charsets.UTF_8.name())}")
+            if (view != null) append("&view=${URLEncoder.encode(view, Charsets.UTF_8.name())}")
+        }
+        val data = request(endpoint.resolve("quest/catalog?$parameters"))
         val scenes = data.getJSONArray("scenes").objects().map { scene ->
             CatalogScene(
                 scene.getLong("id"),
@@ -86,7 +99,16 @@ internal class XbvrClient(server: String, private val username: String, private 
             studio = data.optString("studio"),
             performers = List(performers.length()) { performers.getString(it) },
             dateReleased = data.optString("dateReleased"),
+            watchLater = if (data.isNull("watchLater")) null else data.getBoolean("watchLater"),
         )
+    }
+
+    fun updateWatchLater(id: Long, saved: Boolean): WatchLaterUpdate {
+        require(id > 0) { "Invalid XBVR scene ID." }
+        val write = runCatching { request(endpoint.resolve("quest/scenes/$id/watch-later"), watchLater = saved) }
+        // A failed response can arrive after the write was committed, so reload the server's state.
+        val refreshed = runCatching { scene(id) }
+        return WatchLaterUpdate(refreshed.getOrNull(), write.exceptionOrNull() ?: refreshed.exceptionOrNull())
     }
 
     private fun resolveLibraryAsset(url: String): URI? {
@@ -139,7 +161,7 @@ internal class XbvrClient(server: String, private val username: String, private 
         uri.scheme == endpoint.scheme && uri.host.equals(endpoint.host, ignoreCase = true) &&
             effectivePort(uri) == effectivePort(endpoint) && uri.rawUserInfo == null
 
-    private fun request(uri: URI, playback: Boolean? = null): JSONObject {
+    private fun request(uri: URI, playback: Boolean? = null, watchLater: Boolean? = null): JSONObject {
         val connection = uri.toURL().openConnection() as HttpURLConnection
         try {
             connection.connectTimeout = 7_000
@@ -152,6 +174,7 @@ internal class XbvrClient(server: String, private val username: String, private 
             val payload = JSONObject()
             if (username.isNotBlank()) payload.put("username", username).put("password", password)
             if (playback != null) payload.put("needsMediaSource", playback)
+            if (watchLater != null) payload.put("watchLater", watchLater)
             connection.doOutput = true
             connection.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
             val status = connection.responseCode

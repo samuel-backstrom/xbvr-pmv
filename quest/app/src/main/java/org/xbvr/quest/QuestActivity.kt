@@ -52,7 +52,9 @@ import kotlin.math.atan2
 
 internal enum class CatalogDestination(val title: String, val emptyMessage: String, val view: String? = null) {
     CONTINUE_WATCHING("Continue Watching", "There are no unfinished scenes.", view = "in-progress"),
+    WATCH_LATER("Watch Later", "Save scenes to Watch Later from their details.", view = "watch-later"),
     ALL_SCENES("All Scenes", "There are no scenes in this catalog."),
+    SEARCH("Search", "No scenes match your search."),
     HIDDEN("Hidden", "There are no hidden scenes."),
 }
 
@@ -73,6 +75,7 @@ class QuestActivity : AppSystemActivity() {
     private var client: XbvrClient? = null
     private var libraryView = LibraryView.CONNECTION
     private var catalog = CatalogLocation(CatalogDestination.ALL_SCENES)
+    private var searchDraft = ""
     private var legacyServer = false
     private var collections = emptyList<Collection>()
     private var collectionIndex = 0
@@ -92,6 +95,7 @@ class QuestActivity : AppSystemActivity() {
         val previousOffsets: List<Int> = emptyList(),
         val page: CatalogPage? = null,
         val ordinaryCatalog: CatalogLocation? = null,
+        val query: String = "",
     )
 
     private data class Playback(
@@ -196,6 +200,7 @@ class QuestActivity : AppSystemActivity() {
             } else {
                 rememberConnection(next)
                 catalog = CatalogLocation(CatalogDestination.ALL_SCENES, page = result.getOrThrow())
+                searchDraft = ""
                 legacyServer = false
                 showHome()
             }
@@ -219,9 +224,16 @@ class QuestActivity : AppSystemActivity() {
     }
 
     private fun openCatalog(destination: CatalogDestination) {
-        if (catalog.destination != destination || destination == CatalogDestination.CONTINUE_WATCHING) {
+        if (catalog.destination != destination || destination.view != null) {
             catalog = CatalogLocation(destination)
+            if (destination == CatalogDestination.SEARCH) searchDraft = ""
         }
+        renderCatalog()
+    }
+
+    private fun submitSearch() {
+        catalog = CatalogLocation(CatalogDestination.SEARCH, query = searchDraft.trim())
+        searchDraft = catalog.query
         renderCatalog()
     }
 
@@ -230,22 +242,29 @@ class QuestActivity : AppSystemActivity() {
         libraryView = LibraryView.CATALOG
         val api = client ?: return
         showCatalogPage()
-        if (catalog.page != null) return
-
         val location = catalog
+        if (location.page != null || (location.destination == CatalogDestination.SEARCH && location.query.isEmpty())) return
+
         browseJob = scope.launch {
             val page = fetch {
                 api.catalog(
                     offset = location.offset,
                     limit = PAGE_SIZE,
                     hidden = location.destination == CatalogDestination.HIDDEN,
+                    query = location.query,
                     view = location.destination.view,
                 )
             }
             page.fold(
                 onSuccess = {
-                    catalog = location.copy(page = it)
-                    showCatalogPage()
+                    val previous = location.previousOffsets.lastOrNull()
+                    if (location.destination == CatalogDestination.WATCH_LATER && it.scenes.isEmpty() && previous != null) {
+                        catalog = location.copy(offset = previous, previousOffsets = location.previousOffsets.dropLast(1))
+                        renderCatalog()
+                    } else {
+                        catalog = location.copy(page = it)
+                        showCatalogPage()
+                    }
                 },
                 onFailure = { showCatalogPage(errorMessage(it)) },
             )
@@ -256,6 +275,7 @@ class QuestActivity : AppSystemActivity() {
         val panel = libraryPanel ?: return
         val location = catalog
         val page = location.page
+        val search = location.destination == CatalogDestination.SEARCH
         val previous = location.previousOffsets.lastOrNull()?.let { offset ->
             {
                 catalog = location.copy(offset = offset, previousOffsets = location.previousOffsets.dropLast(1), page = null)
@@ -277,6 +297,7 @@ class QuestActivity : AppSystemActivity() {
                 catalog = CatalogLocation(CatalogDestination.HIDDEN, ordinaryCatalog = location)
                 renderCatalog()
             }
+            location.destination == CatalogDestination.WATCH_LATER -> "Refresh" to ::refreshCatalog
             else -> null
         }
         panel.catalogPage(
@@ -287,10 +308,15 @@ class QuestActivity : AppSystemActivity() {
             previous = previous,
             next = next,
             catalogAction = catalogAction,
+            search = if (search) LibraryPanel.SearchInput(searchDraft, { searchDraft = it }, ::submitSearch) else null,
         )
         when {
-            failure != null -> panel.browseState(failure, retry = ::renderCatalog)
-            page == null -> panel.browseState("Loading scenes…")
+            search && location.query.isEmpty() -> Unit
+            failure != null -> panel.browseState(
+                if (search) "Search failed. $failure" else failure,
+                retry = ::renderCatalog,
+            )
+            page == null -> panel.browseState(if (search) "Searching XBVR…" else "Loading scenes…")
             page.scenes.isEmpty() -> panel.browseState(location.destination.emptyMessage)
             else -> {
                 browseJob = scope.launch {
@@ -305,7 +331,16 @@ class QuestActivity : AppSystemActivity() {
     }
 
     private fun returnToCatalog() {
-        if (legacyServer) renderExportedCatalog() else renderCatalog()
+        when {
+            legacyServer -> renderExportedCatalog()
+            catalog.destination == CatalogDestination.WATCH_LATER -> refreshCatalog()
+            else -> renderCatalog()
+        }
+    }
+
+    private fun refreshCatalog() {
+        catalog = catalog.copy(page = null)
+        renderCatalog()
     }
 
     private fun fetchCollections(next: XbvrClient) {
@@ -361,22 +396,55 @@ class QuestActivity : AppSystemActivity() {
 
     private fun openScene(id: Long) {
         val api = client ?: return
-        openDetails { api.scene(id) }
+        openDetails(id) { api.scene(id) }
     }
 
-    private fun openDetails(request: () -> Scene) {
+    private fun openDetails(id: Long? = null, request: () -> Scene) {
         browseJob?.cancel()
         val panel = libraryPanel ?: return
         panel.detailsState("Loading scene…", back = ::returnToCatalog)
         browseJob = scope.launch {
             val scene = fetch(request).getOrElse { error ->
-                panel.detailsState(errorMessage(error), back = ::returnToCatalog, retry = { openDetails(request) })
+                panel.detailsState(errorMessage(error), back = ::returnToCatalog, retry = { openDetails(id, request) })
                 return@launch
             }
-            val artwork = panel.details(scene, back = ::returnToCatalog) { stream, format ->
-                beginPlayback(Playback(scene.title, stream, format, loadBookmark(stream)))
+            showDetails(panel, scene, id)
+        }
+    }
+
+    private fun CoroutineScope.showDetails(
+        panel: LibraryPanel,
+        scene: Scene,
+        id: Long?,
+        watchLaterError: Pair<String, () -> Unit>? = null,
+    ) {
+        val toggle = if (id != null && scene.watchLater != null) {
+            { updateWatchLater(id, !scene.watchLater) }
+        } else null
+        val artwork = panel.details(
+            scene, back = ::returnToCatalog, watchLaterAction = toggle, watchLaterError = watchLaterError,
+        ) { stream, format ->
+            beginPlayback(Playback(scene.title, stream, format, loadBookmark(stream)))
+        }
+        loadArtwork(artwork, scene.thumbnail)
+    }
+
+    private fun updateWatchLater(id: Long, saved: Boolean) {
+        val api = client ?: return
+        val panel = libraryPanel ?: return
+        browseJob?.cancel()
+        panel.detailsState("Updating Watch Later…", back = ::returnToCatalog)
+        browseJob = scope.launch {
+            val result = fetch { api.updateWatchLater(id, saved) }.getOrElse { WatchLaterUpdate(null, it) }
+            val retry = { updateWatchLater(id, saved) }
+            val scene = result.scene
+            val failure = result.failure
+            if (scene == null) {
+                panel.detailsState("Could not confirm the Watch Later state.", back = ::returnToCatalog, retry = retry)
+            } else {
+                val error = failure?.let { "Could not update Watch Later. ${errorMessage(it)}" to retry }
+                showDetails(panel, scene, id, watchLaterError = error)
             }
-            loadArtwork(artwork, scene.thumbnail)
         }
     }
 
