@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <item name="library_panel" type="id" />
+    <item name="controls_panel" type="id" />
+    <item name="video_flat" type="id" />
+    <item name="video_180_mono" type="id" />
+    <item name="video_180_sbs" type="id" />
+    <item name="video_360_mono" type="id" />
+    <item name="video_360_tb" type="id" />
+</resources>
