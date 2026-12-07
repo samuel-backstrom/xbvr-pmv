@@ -111,7 +111,11 @@ func (i questLibraryResource) catalog(req *restful.Request, resp *restful.Respon
 		return
 	}
 	defer db.Close()
-	query := db.Select("id, title, cover_url, duration").Where("is_hidden = ?", false)
+	hidden := req.QueryParameter("hidden") == "true"
+	query := db.Select("id, title, cover_url, duration").Where("is_hidden = ?", hidden)
+	if term := strings.TrimSpace(req.QueryParameter("q")); term != "" {
+		query = query.Scopes(questSceneSearch(term))
+	}
 	switch req.QueryParameter("view") {
 	case "watch-later":
 		query = query.Where("watchlist = ?", true).Order(models.WatchLaterQueueOrder).Order("id ASC")
@@ -134,6 +138,18 @@ func (i questLibraryResource) catalog(req *restful.Request, resp *restful.Respon
 		page.Scenes = append(page.Scenes, summarizeQuestScene(scene))
 	}
 	resp.WriteEntity(page)
+}
+
+func questSceneSearch(term string) func(*gorm.DB) *gorm.DB {
+	return func(query *gorm.DB) *gorm.DB {
+		return query.Where(`(INSTR(LOWER(scenes.title), LOWER(?)) > 0
+			OR INSTR(LOWER(scenes.studio), LOWER(?)) > 0
+			OR EXISTS (
+				SELECT 1 FROM scene_cast JOIN actors ON actors.id = scene_cast.actor_id
+				WHERE scene_cast.scene_id = scenes.id
+				AND INSTR(LOWER(actors.name), LOWER(?)) > 0
+			))`, term, term, term)
+	}
 }
 
 func (i questLibraryResource) scene(req *restful.Request, resp *restful.Response) {

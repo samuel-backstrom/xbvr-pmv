@@ -5,6 +5,7 @@ import org.json.JSONObject
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URI
+import java.net.URLEncoder
 
 internal data class Collection(val name: String, val entries: List<URI>)
 
@@ -38,13 +39,21 @@ internal class XbvrClient(server: String, private val username: String, private 
     val endpoint: URI = normalizeEndpoint(server)
     private val serverRoot = endpoint.resolve("../")
 
-    fun catalog(offset: Int = 0, limit: Int = 6, view: String? = null): CatalogPage {
+    fun catalog(
+        offset: Int = 0,
+        limit: Int = 6,
+        hidden: Boolean = false,
+        query: String = "",
+        view: String? = null,
+    ): CatalogPage {
         require(offset >= 0 && limit in 1..100)
-        val query = buildString {
+        val parameters = buildString {
             append("offset=$offset&limit=$limit")
-            if (view != null) append("&view=$view")
+            if (hidden) append("&hidden=true")
+            if (query.isNotBlank()) append("&q=${URLEncoder.encode(query, Charsets.UTF_8.name())}")
+            if (view != null) append("&view=${URLEncoder.encode(view, Charsets.UTF_8.name())}")
         }
-        val data = request(endpoint.resolve("quest/catalog?$query"))
+        val data = request(endpoint.resolve("quest/catalog?$parameters"))
         val scenes = data.getJSONArray("scenes").objects().map { scene ->
             CatalogScene(
                 scene.getLong("id"),

@@ -52,6 +52,8 @@ import kotlin.math.atan2
 
 internal enum class CatalogDestination(val title: String, val emptyMessage: String, val view: String? = null) {
     ALL_SCENES("All Scenes", "There are no scenes in this catalog."),
+    SEARCH("Search", "No scenes match your search."),
+    HIDDEN("Hidden", "There are no hidden scenes."),
     WATCH_LATER("Watch Later", "Save scenes to Watch Later from their details.", view = "watch-later"),
 }
 
@@ -71,6 +73,7 @@ class QuestActivity : AppSystemActivity() {
     private var client: XbvrClient? = null
     private var libraryView = LibraryView.CONNECTION
     private var catalog = CatalogLocation(CatalogDestination.ALL_SCENES)
+    private var searchDraft = ""
     private var legacyServer = false
     private var collections = emptyList<Collection>()
     private var collectionIndex = 0
@@ -89,6 +92,8 @@ class QuestActivity : AppSystemActivity() {
         val offset: Int = 0,
         val previousOffsets: List<Int> = emptyList(),
         val page: CatalogPage? = null,
+        val ordinaryCatalog: CatalogLocation? = null,
+        val query: String = "",
     )
 
     private data class Playback(val title: String, val stream: Stream, val format: VideoFormat)
@@ -191,6 +196,7 @@ class QuestActivity : AppSystemActivity() {
             } else {
                 rememberConnection(next)
                 catalog = CatalogLocation(CatalogDestination.ALL_SCENES, page = result.getOrThrow())
+                searchDraft = ""
                 legacyServer = false
                 showHome()
             }
@@ -206,7 +212,7 @@ class QuestActivity : AppSystemActivity() {
         browseJob?.cancel()
         libraryView = LibraryView.HOME
         libraryPanel?.home(
-            destinations = CatalogDestination.entries.map { destination ->
+            destinations = CatalogDestination.entries.filter { it != CatalogDestination.HIDDEN }.map { destination ->
                 destination.title to { openCatalog(destination) }
             },
             settings = ::showConnection,
@@ -216,7 +222,14 @@ class QuestActivity : AppSystemActivity() {
     private fun openCatalog(destination: CatalogDestination) {
         if (catalog.destination != destination || destination == CatalogDestination.WATCH_LATER) {
             catalog = CatalogLocation(destination)
+            if (destination == CatalogDestination.SEARCH) searchDraft = ""
         }
+        renderCatalog()
+    }
+
+    private fun submitSearch() {
+        catalog = CatalogLocation(CatalogDestination.SEARCH, query = searchDraft.trim())
+        searchDraft = catalog.query
         renderCatalog()
     }
 
@@ -225,11 +238,19 @@ class QuestActivity : AppSystemActivity() {
         libraryView = LibraryView.CATALOG
         val api = client ?: return
         showCatalogPage()
-        if (catalog.page != null) return
-
         val location = catalog
+        if (location.page != null || (location.destination == CatalogDestination.SEARCH && location.query.isEmpty())) return
+
         browseJob = scope.launch {
-            val page = fetch { api.catalog(offset = location.offset, limit = PAGE_SIZE, view = location.destination.view) }
+            val page = fetch {
+                api.catalog(
+                    offset = location.offset,
+                    limit = PAGE_SIZE,
+                    hidden = location.destination == CatalogDestination.HIDDEN,
+                    query = location.query,
+                    view = location.destination.view,
+                )
+            }
             page.fold(
                 onSuccess = {
                     val previous = location.previousOffsets.lastOrNull()
@@ -250,6 +271,7 @@ class QuestActivity : AppSystemActivity() {
         val panel = libraryPanel ?: return
         val location = catalog
         val page = location.page
+        val search = location.destination == CatalogDestination.SEARCH
         val previous = location.previousOffsets.lastOrNull()?.let { offset ->
             {
                 catalog = location.copy(offset = offset, previousOffsets = location.previousOffsets.dropLast(1), page = null)
@@ -262,18 +284,35 @@ class QuestActivity : AppSystemActivity() {
                 renderCatalog()
             }
         }
+        val catalogAction: Pair<String, () -> Unit>? = when {
+            location.ordinaryCatalog != null -> "Back to All Scenes" to {
+                catalog = location.ordinaryCatalog
+                renderCatalog()
+            }
+            location.destination == CatalogDestination.ALL_SCENES -> "Hidden" to {
+                catalog = CatalogLocation(CatalogDestination.HIDDEN, ordinaryCatalog = location)
+                renderCatalog()
+            }
+            location.destination == CatalogDestination.WATCH_LATER -> "Refresh" to ::refreshCatalog
+            else -> null
+        }
         panel.catalogPage(
             title = location.destination.title,
             pageNumber = location.previousOffsets.size + 1,
             hasScenes = page?.scenes?.isNotEmpty() == true,
-            home = ::showHome,
+            home = if (location.ordinaryCatalog == null) ::showHome else null,
             previous = previous,
             next = next,
-            refresh = if (location.destination == CatalogDestination.WATCH_LATER) ::refreshCatalog else null,
+            catalogAction = catalogAction,
+            search = if (search) LibraryPanel.SearchInput(searchDraft, { searchDraft = it }, ::submitSearch) else null,
         )
         when {
-            failure != null -> panel.browseState(failure, retry = ::renderCatalog)
-            page == null -> panel.browseState("Loading scenes…")
+            search && location.query.isEmpty() -> Unit
+            failure != null -> panel.browseState(
+                if (search) "Search failed. $failure" else failure,
+                retry = ::renderCatalog,
+            )
+            page == null -> panel.browseState(if (search) "Searching XBVR…" else "Loading scenes…")
             page.scenes.isEmpty() -> panel.browseState(location.destination.emptyMessage)
             else -> {
                 browseJob = scope.launch {
