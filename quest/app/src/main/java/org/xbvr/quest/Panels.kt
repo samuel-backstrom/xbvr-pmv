@@ -176,9 +176,10 @@ internal class LibraryPanel(root: FrameLayout) {
     }
 
     fun catalogPage(title: String, pageNumber: Int, hasScenes: Boolean, home: () -> Unit,
-                    previous: (() -> Unit)?, next: (() -> Unit)?) {
+                    previous: (() -> Unit)?, next: (() -> Unit)?, refresh: (() -> Unit)? = null) {
         clear()
         toolbar.addSpaced(context.button("Home", action = home), horizontal = true)
+        if (refresh != null) toolbar.addSpaced(context.button("Refresh", action = refresh), horizontal = true)
         body.addSpaced(context.label(title, 24f, bold = true))
         if (hasScenes) cardGrid()
         pageControls("Page $pageNumber", previous, next)
@@ -299,13 +300,28 @@ internal class LibraryPanel(root: FrameLayout) {
         }, FrameLayout.LayoutParams(-1, -1))
     }
 
-    fun details(scene: Scene, back: () -> Unit, start: (Stream, VideoFormat) -> Unit): ImageView? {
+    fun details(
+        scene: Scene,
+        back: () -> Unit,
+        watchLaterAction: (() -> Unit)? = null,
+        watchLaterError: Pair<String, () -> Unit>? = null,
+        start: (Stream, VideoFormat) -> Unit,
+    ): ImageView? {
         clear()
         toolbar.addSpaced(context.button("Back to library", action = back), horizontal = true)
+        if (watchLaterAction != null) {
+            val label = if (scene.watchLater == true) "Remove from Watch Later" else "Add to Watch Later"
+            toolbar.addSpaced(context.button(label, action = watchLaterAction), horizontal = true)
+        }
         val scroll = ScrollView(context)
         val details = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
         body.addView(scroll, LinearLayout.LayoutParams(-1, -1))
         scroll.addView(details)
+        if (watchLaterError != null) {
+            val (message, retry) = watchLaterError
+            details.addSpaced(context.label(message, 17f, errorColor))
+            details.addSpaced(context.button("Retry Watch Later update", action = retry))
+        }
         val overview = LinearLayout(context).apply { gravity = Gravity.TOP }
         details.addSpaced(overview)
         val artwork = scene.thumbnail?.let {
