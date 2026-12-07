@@ -1011,11 +1011,9 @@ func ProcessHeresphereUpdates(scene *models.Scene, requestData HereSphereAuthReq
 	}
 
 	if requestData.Tags != nil && (config.Config.Interfaces.Heresphere.AllowWatchlistUpdates || config.Config.Web.SceneTrailerlist) {
-		// need to reread the tags, to handle muti threading issues and the scene record may have changed
-		// just preload the tags, preload all associations and the scene, does not reread the tags?, so just get them and update the scene
-		var tmp models.Scene
-		db.Preload("Tags").Where("id = ?", scene.ID).First(&tmp)
-		scene.Tags = tmp.Tags
+		var existingScene models.Scene
+		db.Preload("Tags").Where("id = ?", scene.ID).First(&existingScene)
+		scene.Tags = existingScene.Tags
 
 		watchlist := false
 		trailerlist := false
@@ -1027,10 +1025,10 @@ func ProcessHeresphereUpdates(scene *models.Scene, requestData HereSphereAuthReq
 				trailerlist = true
 			}
 		}
-		if tmp.Watchlist != watchlist && config.Config.Interfaces.Heresphere.AllowWatchlistUpdates {
-			if err := scene.SetWatchLater(db, watchlist); err != nil {
+		if config.Config.Interfaces.Heresphere.AllowWatchlistUpdates {
+			if changed, err := scene.SetWatchLater(db, watchlist); err != nil {
 				log.WithError(err).Warn("Failed to update Watch Later from HereSphere")
-			} else {
+			} else if changed {
 				publishSceneChanged(*scene, "list")
 			}
 		}

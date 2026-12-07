@@ -12,6 +12,7 @@ import (
 
 	"github.com/jinzhu/gorm"
 	"github.com/xbapps/xbvr/pkg/config"
+	"github.com/xbapps/xbvr/pkg/models"
 	"golang.org/x/crypto/bcrypt"
 )
 
@@ -38,7 +39,7 @@ func TestQuestWatchLaterUsesXbvrQueueOrderAndReflectsChanges(t *testing.T) {
 
 	query(0, []uint{2, 1}, true)
 	query(2, []uint{4, 5}, false)
-	if err := db.Exec("UPDATE scenes SET queue_position = CASE id WHEN 1 THEN 1 WHEN 2 THEN 2 END WHERE id IN (1, 2)").Error; err != nil {
+	if err := models.ReorderWatchLater(db, []uint{1, 2}); err != nil {
 		t.Fatal(err)
 	}
 	query(0, []uint{1, 2}, true)
@@ -73,7 +74,12 @@ func questWatchLaterTestServer(t *testing.T) (*gorm.DB, http.Handler) {
 	}
 
 	previous := config.Config.Interfaces.DeoVR
-	t.Cleanup(func() { config.Config.Interfaces.DeoVR = previous })
+	allowTagImports := config.Config.Interfaces.Heresphere.AllowWatchlistUpdates
+	t.Cleanup(func() {
+		config.Config.Interfaces.DeoVR = previous
+		config.Config.Interfaces.Heresphere.AllowWatchlistUpdates = allowTagImports
+	})
+	config.Config.Interfaces.Heresphere.AllowWatchlistUpdates = false
 	password, err := bcrypt.GenerateFromPassword([]byte("test-password"), bcrypt.MinCost)
 	if err != nil {
 		t.Fatal(err)
@@ -148,4 +154,82 @@ func TestQuestWatchLaterSetsExplicitMembershipWithoutReorderingOnRetry(t *testin
 	}
 	update(3, remove, http.StatusOK)
 	details(3, false)
+}
+
+func TestQuestWatchLaterConcurrentSavesAllAppend(t *testing.T) {
+	db, server := questWatchLaterTestServer(t)
+	const count = 12
+	for id := 100; id < 100+count; id++ {
+		if err := db.Exec(`INSERT INTO scenes (id, is_hidden, watchlist, queue_position) VALUES (?, 0, 0, 0)`, id).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	start := make(chan struct{})
+	responses := make(chan *httptest.ResponseRecorder, count)
+	for id := 100; id < 100+count; id++ {
+		go func(id int) {
+			<-start
+			responses <- questLibraryRequest(server, fmt.Sprintf("/heresphere/quest/scenes/%d/watch-later", id),
+				`{"username":"viewer","password":"test-password","watchLater":true}`)
+		}(id)
+	}
+	close(start)
+	for range count {
+		response := <-responses
+		var state questWatchLaterResponse
+		if response.Code != http.StatusOK || json.Unmarshal(response.Body.Bytes(), &state) != nil || !state.WatchLater {
+			t.Errorf("append failed: HTTP %d: %s", response.Code, response.Body)
+		}
+	}
+
+	response := questLibraryRequest(server, "/heresphere/quest/catalog?view=watch-later&limit=100", questWatchLaterLogin)
+	var page questCatalogPage
+	if response.Code != http.StatusOK || json.Unmarshal(response.Body.Bytes(), &page) != nil || len(page.Scenes) != count+4 {
+		t.Fatalf("expected all appends in the shared queue: HTTP %d: %s", response.Code, response.Body)
+	}
+	if page.Scenes[0].ID != 2 || page.Scenes[1].ID != 1 || page.Scenes[count+2].ID != 4 || page.Scenes[count+3].ID != 5 {
+		t.Fatalf("appends moved existing queue entries: %s", response.Body)
+	}
+}
+
+func TestQuestWatchLaterSharesReordersAndTogglesWithWebQueue(t *testing.T) {
+	db, server := questWatchLaterTestServer(t)
+	var stale models.Scene
+	if err := db.First(&stale, 3).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec("UPDATE scenes SET added_date = '2026-03-26' WHERE id = 3").Error; err != nil {
+		t.Fatal(err)
+	}
+	const save = `{"username":"viewer","password":"test-password","watchLater":true}`
+	const updateURL = "/heresphere/quest/scenes/3/watch-later"
+	if response := questLibraryRequest(server, updateURL, save); response.Code != http.StatusOK {
+		t.Fatalf("save: HTTP %d: %s", response.Code, response.Body)
+	}
+	if err := stale.ToggleWatchLater(db); err != nil {
+		t.Fatal(err)
+	}
+	response := questLibraryRequest(server, "/heresphere/quest/scenes/3", questWatchLaterLogin)
+	var scene questSceneDetails
+	if response.Code != http.StatusOK || json.Unmarshal(response.Body.Bytes(), &scene) != nil || scene.WatchLater {
+		t.Fatalf("web toggle should read current membership: HTTP %d: %s", response.Code, response.Body)
+	}
+
+	if response := questLibraryRequest(server, updateURL, save); response.Code != http.StatusOK {
+		t.Fatalf("save: HTTP %d: %s", response.Code, response.Body)
+	}
+	if err := models.ReorderWatchLater(db, []uint{4, 5, 1, 2}); err != nil {
+		t.Fatal(err)
+	}
+	response = questLibraryRequest(server, "/heresphere/quest/catalog?view=watch-later", questWatchLaterLogin)
+	var page questCatalogPage
+	if response.Code != http.StatusOK || json.Unmarshal(response.Body.Bytes(), &page) != nil || len(page.Scenes) != 5 {
+		t.Fatalf("catalog should contain all saved scenes: HTTP %d: %s", response.Code, response.Body)
+	}
+	for index, expected := range []uint{4, 5, 1, 2, 3} {
+		if page.Scenes[index].ID != expected {
+			t.Fatalf("latest save should follow the browser's reordered scenes: %s", response.Body)
+		}
+	}
 }

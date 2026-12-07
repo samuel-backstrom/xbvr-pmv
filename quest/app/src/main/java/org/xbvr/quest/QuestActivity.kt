@@ -258,7 +258,7 @@ class QuestActivity : AppSystemActivity() {
             page.fold(
                 onSuccess = {
                     val previous = location.previousOffsets.lastOrNull()
-                    if (location.destination == CatalogDestination.WATCH_LATER && it.scenes.isEmpty() && previous != null) {
+                    if (location.destination.view != null && it.scenes.isEmpty() && previous != null) {
                         catalog = location.copy(offset = previous, previousOffsets = location.previousOffsets.dropLast(1))
                         renderCatalog()
                     } else {
@@ -612,7 +612,7 @@ class QuestActivity : AppSystemActivity() {
         controlsEntity?.setComponent(Visible(false))
         libraryEntity?.setComponent(Transform(viewerForward().offset(0f, 1.65f)))
         libraryEntity?.setComponent(Visible(true))
-        returnToCatalog()
+        if (catalog.destination == CatalogDestination.CONTINUE_WATCHING) refreshCatalog() else returnToCatalog()
     }
 
     override fun onRecenter(isUserInitiated: Boolean) {

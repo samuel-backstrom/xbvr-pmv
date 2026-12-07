@@ -38,21 +38,8 @@ func (i questLibraryResource) watchLater(req *restful.Request, resp *restful.Res
 	}
 	defer db.Close()
 
-	var scene models.Scene
-	changed := false
-	err = db.Transaction(func(tx *gorm.DB) error {
-		if tx.Error != nil {
-			return tx.Error
-		}
-		if err := tx.First(&scene, id).Error; err != nil {
-			return err
-		}
-		changed = scene.Watchlist != *update.WatchLater
-		if changed {
-			return scene.SetWatchLater(tx, *update.WatchLater)
-		}
-		return nil
-	})
+	scene := models.Scene{ID: uint(id)}
+	changed, err := scene.SetWatchLater(db, *update.WatchLater)
 	if gorm.IsRecordNotFoundError(err) {
 		resp.WriteErrorString(http.StatusNotFound, "Scene not found.")
 		return

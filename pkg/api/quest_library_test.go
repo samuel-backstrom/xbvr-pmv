@@ -50,6 +50,7 @@ func TestQuestCatalogPagesIncludeScenesWithoutFilesAndRequirePlayerAuth(t *testi
 			ID        int    `json:"id"`
 			Title     string `json:"title"`
 			Thumbnail string `json:"thumbnailImage"`
+			Duration  int    `json:"duration"`
 		}
 		NextOffset *int `json:"nextOffset"`
 	}
@@ -74,7 +75,7 @@ func TestQuestCatalogPagesIncludeScenesWithoutFilesAndRequirePlayerAuth(t *testi
 
 	const login = `{"username":"viewer","password":"test-password"}`
 	first := requestPage("?offset=0&limit=1", login)
-	if first.Access != 1 || len(first.Scenes) != 1 || first.Scenes[0].ID != 1 ||
+	if first.Access != 1 || len(first.Scenes) != 1 || first.Scenes[0].ID != 1 || first.Scenes[0].Duration != 3_600_000 ||
 		!strings.Contains(first.Scenes[0].Thumbnail, "/imghm/1/") || first.NextOffset == nil || *first.NextOffset != 1 {
 		t.Fatalf("first page mismatch: %+v", first)
 	}
@@ -105,7 +106,7 @@ func TestQuestSceneDetailsOfferOnlyPresentLocalStreams(t *testing.T) {
 		`CREATE TABLE scene_cast (scene_id INTEGER, actor_id INTEGER)`,
 		`CREATE TABLE actors (id INTEGER PRIMARY KEY, name TEXT, deleted_at DATETIME)`,
 		`CREATE TABLE volumes (id INTEGER PRIMARY KEY, type TEXT, deleted_at DATETIME)`,
-		`CREATE TABLE files (id INTEGER PRIMARY KEY, volume_id INTEGER, scene_id INTEGER, type TEXT, path TEXT, filename TEXT, video_height INTEGER, video_projection TEXT)`,
+		`CREATE TABLE files (id INTEGER PRIMARY KEY, volume_id INTEGER, scene_id INTEGER, type TEXT, path TEXT, filename TEXT, video_height INTEGER, video_projection TEXT, video_duration REAL)`,
 		`INSERT INTO scenes VALUES (1,'Playable','',60,'Studio','Scene description',NULL), (2,'Unavailable','image.jpg',30,'Studio','No local video',NULL)`,
 		`INSERT INTO actors VALUES (1,'Performer',NULL)`,
 		`INSERT INTO scene_cast VALUES (2,1)`,
@@ -115,7 +116,7 @@ func TestQuestSceneDetailsOfferOnlyPresentLocalStreams(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := db.Exec(`INSERT INTO files VALUES (8,1,1,'video',?,'video.mp4',1080,'flat'), (9,1,2,'video',?,'missing.mp4',720,'flat'), (10,2,2,'video','10','remote.mp4',720,'flat')`, directory, directory).Error; err != nil {
+	if err := db.Exec(`INSERT INTO files VALUES (8,1,1,'video',?,'video.mp4',1080,'flat',95.25), (9,1,2,'video',?,'missing.mp4',720,'flat',123), (10,2,2,'video','10','remote.mp4',720,'flat',150)`, directory, directory).Error; err != nil {
 		t.Fatal(err)
 	}
 	previous := config.Config.Interfaces.DeoVR
@@ -127,6 +128,7 @@ func TestQuestSceneDetailsOfferOnlyPresentLocalStreams(t *testing.T) {
 
 	type details struct {
 		Title       string   `json:"title"`
+		Duration    int      `json:"duration"`
 		Description string   `json:"description"`
 		Thumbnail   string   `json:"thumbnailImage"`
 		Studio      string   `json:"studio"`
@@ -152,14 +154,14 @@ func TestQuestSceneDetailsOfferOnlyPresentLocalStreams(t *testing.T) {
 		return scene
 	}
 	playable := load("1")
-	if playable.Title != "Playable" || len(playable.Media) != 1 || len(playable.Media[0].Sources) != 1 {
+	if playable.Title != "Playable" || playable.Duration != 95_250 || len(playable.Media) != 1 || len(playable.Media[0].Sources) != 1 {
 		t.Fatalf("expected available video: %+v", playable)
 	}
 	if stream := playable.Media[0].Sources[0]; stream.URL != "/api/dms/file/8?dnt=true" || stream.Projection != "flat" || stream.Version == "" {
 		t.Fatalf("expected a versioned XBVR stream: %+v", stream)
 	}
 	missing := load("2")
-	if missing.Title != "Unavailable" || missing.Description != "No local video" || missing.Studio != "Studio" ||
+	if missing.Title != "Unavailable" || missing.Duration != 1_800_000 || missing.Description != "No local video" || missing.Studio != "Studio" ||
 		len(missing.Performers) != 1 || missing.Performers[0] != "Performer" ||
 		!strings.Contains(missing.Thumbnail, "/imghm/2/") || missing.Media == nil || len(missing.Media) != 0 {
 		t.Fatalf("expected details and no playable stream for offline files: %+v", missing)

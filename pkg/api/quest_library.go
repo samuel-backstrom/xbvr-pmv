@@ -6,10 +6,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"os"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/dustin/go-humanize"
 	"github.com/emicklei/go-restful/v3"
@@ -30,7 +32,7 @@ type questSceneSummary struct {
 	ID        uint   `json:"id"`
 	Title     string `json:"title"`
 	Thumbnail string `json:"thumbnailImage,omitempty"`
-	Duration  int    `json:"duration"`
+	Duration  int64  `json:"duration"`
 }
 
 type questCatalogPage struct {
@@ -147,13 +149,19 @@ func (i questLibraryResource) catalog(req *restful.Request, resp *restful.Respon
 
 func questSceneSearch(term string) func(*gorm.DB) *gorm.DB {
 	return func(query *gorm.DB) *gorm.DB {
-		return query.Where(`(INSTR(LOWER(scenes.title), LOWER(?)) > 0
-			OR INSTR(LOWER(scenes.studio), LOWER(?)) > 0
-			OR EXISTS (
+		lower := "xbvr_lower(COALESCE(%s, ''))"
+		if query.Dialect().GetName() == "mysql" {
+			// Use Unicode case conversion and preserve accents in the substring comparison.
+			lower = "CAST(LOWER(CONVERT(%s USING utf8mb4) COLLATE utf8mb4_unicode_520_ci) AS BINARY)"
+		}
+		needle := fmt.Sprintf(lower, "?")
+		matches := func(column string) string {
+			return fmt.Sprintf("INSTR(%s, %s) > 0", fmt.Sprintf(lower, column), needle)
+		}
+		return query.Where(fmt.Sprintf(`(%s OR %s OR EXISTS (
 				SELECT 1 FROM scene_cast JOIN actors ON actors.id = scene_cast.actor_id
-				WHERE scene_cast.scene_id = scenes.id
-				AND INSTR(LOWER(actors.name), LOWER(?)) > 0
-			))`, term, term, term)
+				WHERE scene_cast.scene_id = scenes.id AND %s
+			))`, matches("scenes.title"), matches("scenes.studio"), matches("actors.name")), term, term, term)
 	}
 }
 
@@ -213,6 +221,10 @@ func (i questLibraryResource) scene(req *restful.Request, resp *restful.Response
 			continue
 		}
 
+		if len(details.Media) == 0 && file.VideoDuration > 0 {
+			details.Duration = int64(math.Round(file.VideoDuration * float64(time.Second.Milliseconds())))
+		}
+
 		streamURL := fmt.Sprintf("/api/dms/file/%d", file.ID)
 		if !config.Config.Interfaces.DeoVR.TrackWatchTime {
 			streamURL += "?dnt=true"
@@ -238,7 +250,7 @@ func questPageParameter(value string, fallback int) (int, error) {
 }
 
 func summarizeQuestScene(scene models.Scene) questSceneSummary {
-	summary := questSceneSummary{ID: scene.ID, Title: scene.Title, Duration: scene.Duration * 1000}
+	summary := questSceneSummary{ID: scene.ID, Title: scene.Title, Duration: int64(scene.Duration) * time.Minute.Milliseconds()}
 	if strings.TrimSpace(scene.CoverURL) != "" {
 		summary.Thumbnail = getHeresphereThumbnailPath(scene)
 	}

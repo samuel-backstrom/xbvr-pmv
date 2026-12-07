@@ -11,6 +11,8 @@ XBVR Quest is a standalone Meta Quest player for an existing XBVR server. It use
 
 Keep the DeoVR/HereSphere interface enabled in XBVR. **All Scenes** includes scenes without a local video and scenes outside exported playlists. It excludes hidden scenes. When connecting to an older XBVR server, the app opens its exported player collections. Use a server address that the headset can reach from its Wi-Fi network. For a reverse proxy serving the older player feed, forward the original scheme and host so the server generates reachable URLs.
 
+The **Watch Later** controls in scene details update the same queue as the XBVR browser. They use the player interface and its configured player credentials. The **Allow Watchlist Updates** setting controls Watchlist tags supplied by legacy HereSphere clients. If player authentication is disabled, any client that can reach the player interface can change the queue.
+
 The player supports flat mono, equirectangular VR180 mono or side by side, and equirectangular VR360 mono or top and bottom. Fisheye and custom lens profiles require a future renderer. Playback depends on your headset’s decoder and the bitrate your Wi-Fi can sustain.
 
 ## Use the mouse during a desktop cast

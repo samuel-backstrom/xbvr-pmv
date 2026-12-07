@@ -201,28 +201,6 @@ func (i *Scene) Save() error {
 	return nil
 }
 
-// WatchLaterQueueOrder is the display order of XBVR's Watch Later queue.
-const WatchLaterQueueOrder = "CASE WHEN queue_position = 0 THEN 1 ELSE 0 END, queue_position asc, added_date desc"
-
-func (i *Scene) SetWatchLater(db *gorm.DB, saved bool) error {
-	position := 0
-	if saved {
-		if err := db.Model(&Scene{}).Where("watchlist = ?", true).Select("COALESCE(MAX(queue_position), 0)").Row().Scan(&position); err != nil {
-			return err
-		}
-		position++
-	}
-	if err := db.Model(&Scene{}).Where("id = ?", i.ID).Updates(map[string]interface{}{
-		"watchlist":      saved,
-		"queue_position": position,
-	}).Error; err != nil {
-		return err
-	}
-	i.Watchlist = saved
-	i.QueuePosition = position
-	return nil
-}
-
 func (i *Scene) ToJSON() ([]byte, error) {
 	return json.Marshal(i)
 }

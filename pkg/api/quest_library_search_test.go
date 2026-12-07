@@ -15,7 +15,7 @@ import (
 
 func TestQuestSearchMatchesTitlePerformerOrStudio(t *testing.T) {
 	dbPath := filepath.Join(t.TempDir(), "catalog.db")
-	openTestDB := func() (*gorm.DB, error) { return gorm.Open("sqlite3", dbPath) }
+	openTestDB := func() (*gorm.DB, error) { return models.OpenDB("sqlite3", dbPath) }
 	db, err := openTestDB()
 	if err != nil {
 		t.Fatal(err)
@@ -30,9 +30,10 @@ func TestQuestSearchMatchesTitlePerformerOrStudio(t *testing.T) {
 			(2, 'The Library', 'Night Pictures', '2026-03-20', 0, 1, NULL),
 			(3, 'River Walk', 'Blue Sky Films', '2026-03-20', 0, 1, NULL),
 			(4, 'Moon Garden Outtakes', 'Night Pictures', '2026-04-20', 1, 1, NULL),
-			(5, 'Gone from Moon Garden', 'Night Pictures', '2026-04-20', 0, 0, '2026-05-01')`,
-		`INSERT INTO actors (id, name) VALUES (10, 'Dara Bell'), (11, 'Dara Lee')`,
-		`INSERT INTO scene_cast (scene_id, actor_id) VALUES (2, 10), (2, 11)`,
+			(5, 'Gone from Moon Garden', 'Night Pictures', '2026-04-20', 0, 0, '2026-05-01'),
+			(6, 'CAFÉ Walk', 'ÖSTRA Studio', '2026-03-20', 0, 0, NULL)`,
+		`INSERT INTO actors (id, name) VALUES (10, 'Dara Bell'), (11, 'Dara Lee'), (12, 'ÉLODIE Åström')`,
+		`INSERT INTO scene_cast (scene_id, actor_id) VALUES (2, 10), (2, 11), (6, 12)`,
 	} {
 		if err := db.Exec(query).Error; err != nil {
 			t.Fatal(err)
@@ -53,6 +54,10 @@ func TestQuestSearchMatchesTitlePerformerOrStudio(t *testing.T) {
 		{name: "title includes a scene without files and excludes hidden and deleted scenes", query: " moon garden ", ids: []uint{1}},
 		{name: "performer only and one result when two performers match", query: "dara", ids: []uint{2}},
 		{name: "studio only", query: "blue sky", ids: []uint{3}},
+		{name: "mixed-case Unicode title", query: "cAfé", ids: []uint{6}},
+		{name: "mixed-case Unicode studio", query: "öStra", ids: []uint{6}},
+		{name: "mixed-case Unicode performer", query: "élodie åSTRÖM", ids: []uint{6}},
+		{name: "accents remain significant", query: "cafe", ids: []uint{}},
 		{name: "no matches", query: "unknown", ids: []uint{}},
 		{name: "search characters are literal", query: "%", ids: []uint{}},
 	} {
