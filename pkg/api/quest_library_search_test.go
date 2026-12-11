@@ -40,6 +40,8 @@ func TestQuestSearchMatchesTitlePerformerOrStudio(t *testing.T) {
 		}
 	}
 
+	migrateQuestCatalogFixture(t, db)
+
 	previous := config.Config.Interfaces.DeoVR
 	t.Cleanup(func() { config.Config.Interfaces.DeoVR = previous })
 	config.Config.Interfaces.DeoVR.Enabled = true

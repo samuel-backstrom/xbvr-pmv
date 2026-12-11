@@ -6,6 +6,7 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
+import android.graphics.drawable.StateListDrawable
 import android.text.Editable
 import android.text.InputType
 import android.text.TextUtils
@@ -48,10 +49,18 @@ internal fun playbackTime(ms: Long): String {
 
 private fun Context.dp(value: Int) = (value * resources.displayMetrics.density).roundToInt()
 
-private fun rounded(fill: Int, radius: Int, context: Context, stroke: Int? = null) = GradientDrawable().apply {
-    setColor(fill)
-    cornerRadius = context.dp(radius).toFloat()
-    if (stroke != null) setStroke(context.dp(1), stroke)
+private fun rounded(fill: Int, radius: Int, context: Context, stroke: Int? = null, strokeWidth: Int = 1) =
+    GradientDrawable().apply {
+        setColor(fill)
+        cornerRadius = context.dp(radius).toFloat()
+        if (stroke != null) setStroke(context.dp(strokeWidth), stroke)
+    }
+
+private fun interactiveBackground(context: Context, fill: Int, radius: Int) = StateListDrawable().apply {
+    val highlight = if (fill == accent) canvasColor else accent
+    addState(intArrayOf(android.R.attr.state_focused), rounded(fill, radius, context, highlight, strokeWidth = 2))
+    addState(intArrayOf(android.R.attr.state_hovered), rounded(fill, radius, context, highlight, strokeWidth = 2))
+    addState(intArrayOf(), rounded(fill, radius, context, border))
 }
 
 private fun View.pad(horizontal: Int, vertical: Int) = setPadding(
@@ -78,14 +87,15 @@ private fun Context.button(value: String, primary: Boolean = false, action: () -
     pad(16, 8)
     background = RippleDrawable(
         ColorStateList.valueOf(0x33FFFFFF),
-        rounded(if (primary) accent else surface, 10, context), null,
+        interactiveBackground(context, if (primary) accent else surface, 10), null,
     )
+    isFocusable = true
     setOnClickListener { action() }
 }
 
 private fun LinearLayout.addSpaced(view: View, horizontal: Boolean = false) {
     val params = if (horizontal) {
-        LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, context.dp(42)).apply {
+        LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, context.dp(48)).apply {
             marginEnd = context.dp(8)
         }
     } else {
@@ -106,13 +116,15 @@ internal class LibraryPanel(root: FrameLayout) {
     private val toolbar = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
     private val body = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
     private val status = context.label("", 15f, secondary)
+    private var catalogScroll: ScrollView? = null
+    val catalogScrollY: Int? get() = catalogScroll?.scrollY
 
     init {
         root.removeAllViews()
         root.addView(column, FrameLayout.LayoutParams(-1, -1))
         val wordmark = context.label("XBVR Quest", 31f, textColor, bold = true)
         toolbar.addView(wordmark, LinearLayout.LayoutParams(0, -2, 1f))
-        column.addView(toolbar, LinearLayout.LayoutParams(-1, context.dp(49)))
+        column.addView(toolbar, LinearLayout.LayoutParams(-1, context.dp(54)))
         column.addView(body, LinearLayout.LayoutParams(-1, 0, 1f))
         column.addView(status, LinearLayout.LayoutParams(-1, context.dp(24)))
     }
@@ -125,13 +137,14 @@ internal class LibraryPanel(root: FrameLayout) {
     private fun clear() {
         while (toolbar.childCount > 1) toolbar.removeViewAt(1)
         body.removeAllViews()
+        catalogScroll = null
         message("")
     }
 
     fun connectionForm(savedAddress: String, connected: Boolean, back: () -> Unit,
                        connect: (String, String, String) -> Unit) {
         clear()
-        if (connected) toolbar.addSpaced(context.button("Library", action = back), horizontal = true)
+        if (connected) toolbar.addSpaced(context.button("Back to catalog", action = back), horizontal = true)
         val scroll = ScrollView(context).apply { isFillViewport = true }
         val form = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
@@ -170,31 +183,28 @@ internal class LibraryPanel(root: FrameLayout) {
         pad(12, 3)
     }
 
-    fun home(destinations: List<Pair<String, () -> Unit>>, settings: () -> Unit) {
-        clear()
-        toolbar.addSpaced(context.button("Server", action = settings), horizontal = true)
-        body.addSpaced(context.label("Library", 29f, bold = true))
-        destinations.forEach { (title, open) ->
-            body.addSpaced(context.button(title, primary = true, action = open).apply { minHeight = context.dp(64) })
-        }
-    }
-
+    data class CatalogAction(val label: String, val selected: Boolean = false, val open: () -> Unit)
     data class SearchInput(val text: String, val edit: (String) -> Unit, val submit: () -> Unit)
 
-    fun catalogPage(title: String, pageNumber: Int, hasScenes: Boolean, home: (() -> Unit)?,
-                    previous: (() -> Unit)?, next: (() -> Unit)?, catalogAction: Pair<String, () -> Unit>? = null,
-                    search: SearchInput? = null) {
+    fun catalogPage(
+        destinations: List<CatalogAction>,
+        actions: List<CatalogAction>,
+        pageNumber: Int,
+        sceneCount: Int,
+        scrollY: Int,
+        previous: (() -> Unit)?,
+        next: (() -> Unit)?,
+        search: SearchInput? = null,
+        columns: Int = 3,
+    ) {
         clear()
-        home?.let { toolbar.addSpaced(context.button("Home", action = it), horizontal = true) }
-        catalogAction?.let { (label, action) ->
-            toolbar.addSpaced(context.button(label, action = action), horizontal = true)
+        for (destination in destinations + actions) {
+            val button = context.button(destination.label, primary = destination.selected, action = destination.open)
+            if (destination.selected) button.contentDescription = "${destination.label}, current view"
+            toolbar.addSpaced(button, horizontal = true)
         }
-        if (search == null) {
-            body.addSpaced(context.label(title, 24f, bold = true))
-        } else {
-            searchField(search)
-        }
-        if (hasScenes) cardGrid()
+        search?.let(::searchField)
+        if (sceneCount > 0) sceneGrid(sceneCount, columns, scrollY)
         pageControls("Page $pageNumber", previous, next)
     }
 
@@ -219,10 +229,10 @@ internal class LibraryPanel(root: FrameLayout) {
             if (handled && (event == null || event.action == KeyEvent.ACTION_UP)) submit()
             handled
         }
-        row.addView(input, LinearLayout.LayoutParams(0, context.dp(42), 1f).apply {
+        row.addView(input, LinearLayout.LayoutParams(0, context.dp(48), 1f).apply {
             marginEnd = context.dp(10)
         })
-        row.addView(context.button("Search", primary = true, action = submit))
+        row.addView(context.button("Search", primary = true, action = submit), LinearLayout.LayoutParams(-2, context.dp(48)))
         body.addSpaced(row)
     }
 
@@ -270,6 +280,127 @@ internal class LibraryPanel(root: FrameLayout) {
             if (page > 0) ({ changePage(page - 1) }) else null,
             if (page + 1 < pageCount) ({ changePage(page + 1) }) else null,
         )
+    }
+
+    private fun sceneGrid(sceneCount: Int, columns: Int, scrollY: Int) {
+        val scroll = ScrollView(context).apply { isFocusable = false }
+        val cards = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+        body.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+        scroll.addView(cards)
+        catalogScroll = scroll
+        for (start in 0 until sceneCount step columns) {
+            val row = LinearLayout(context)
+            cards.addView(row, LinearLayout.LayoutParams(-1, -2))
+            repeat(columns) { columnIndex ->
+                val slot = FrameLayout(context).apply { tag = "card-${start + columnIndex}" }
+                row.addView(slot, LinearLayout.LayoutParams(0, -2, 1f).apply {
+                    marginEnd = if (columnIndex < columns - 1) context.dp(12) else 0
+                    topMargin = context.dp(10)
+                })
+            }
+        }
+        if (scrollY > 0) {
+            scroll.addOnLayoutChangeListener(object : View.OnLayoutChangeListener {
+                override fun onLayoutChange(view: View, left: Int, top: Int, right: Int, bottom: Int,
+                                            oldLeft: Int, oldTop: Int, oldRight: Int, oldBottom: Int) {
+                    scroll.removeOnLayoutChangeListener(this)
+                    scroll.scrollTo(0, scrollY)
+                }
+            })
+        }
+    }
+
+    private class SceneArtwork(context: Context) : FrameLayout(context) {
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            val width = View.MeasureSpec.getSize(widthMeasureSpec)
+            super.onMeasure(widthMeasureSpec, View.MeasureSpec.makeMeasureSpec(width * 9 / 16, View.MeasureSpec.EXACTLY))
+        }
+    }
+
+    fun sceneCard(index: Int, scene: CatalogScene, open: () -> Unit): ImageView? {
+        val slot = body.findViewWithTag<FrameLayout>("card-$index") ?: return null
+        val card = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            background = rounded(surface, 12, context)
+            foreground = RippleDrawable(
+                ColorStateList.valueOf(0x33FFFFFF), interactiveBackground(context, Color.TRANSPARENT, 12), null,
+            )
+            clipToOutline = true
+            isFocusable = true
+            setOnClickListener { open() }
+        }
+        val artwork = SceneArtwork(context)
+        card.addView(artwork, LinearLayout.LayoutParams(-1, -2))
+        val image = ImageView(context).apply {
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            setBackgroundColor(imagePlaceholder)
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+        artwork.addView(image, FrameLayout.LayoutParams(-1, -1))
+        artwork.addView(View(context).apply {
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(Color.TRANSPARENT, 0x99000000.toInt()),
+            )
+        }, FrameLayout.LayoutParams(-1, context.dp(56), Gravity.BOTTOM))
+        if (scene.localVideoAvailable) {
+            val icon = ImageView(context).apply {
+                setImageResource(R.drawable.ic_local_video)
+                scaleType = ImageView.ScaleType.CENTER
+                background = rounded(0xd9151e29.toInt(), 15, context)
+                contentDescription = "Local video available"
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
+            }
+            artwork.addView(icon, FrameLayout.LayoutParams(context.dp(30), context.dp(30), Gravity.TOP or Gravity.START).apply {
+                topMargin = context.dp(8)
+                marginStart = context.dp(8)
+            })
+        }
+        val artFooter = LinearLayout(context).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            pad(8, 8)
+        }
+        artwork.addView(artFooter, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
+        for (status in listOfNotNull(
+            "Hidden".takeIf { scene.hidden },
+            "Watched".takeIf { scene.watched },
+            "In Progress".takeIf { scene.inProgress },
+        )) {
+            artFooter.addView(sceneBadge(status, if (status == "In Progress") 0xffffce82.toInt() else textColor),
+                LinearLayout.LayoutParams(-2, -2).apply { marginEnd = context.dp(4) })
+        }
+        artFooter.addView(View(context), LinearLayout.LayoutParams(0, 0, 1f))
+        if (scene.durationMs > 0) artFooter.addView(sceneBadge(playbackTime(scene.durationMs), textColor))
+
+        val metadata = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            pad(12, 8)
+        }
+        val title = context.label(scene.title, 16f, bold = true).apply {
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+        }
+        metadata.addView(title)
+        val byline = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
+        val studio = context.label(scene.studio, 13f, accent).apply {
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+        }
+        byline.addView(studio, LinearLayout.LayoutParams(0, -2, 1f))
+        if (scene.dateReleased.isNotBlank()) {
+            byline.addView(context.label(scene.dateReleased, 13f, secondary))
+        }
+        metadata.addView(byline, LinearLayout.LayoutParams(-1, -2).apply { topMargin = context.dp(3) })
+        card.addView(metadata)
+        slot.removeAllViews()
+        slot.addView(card, FrameLayout.LayoutParams(-1, -2))
+        return image
+    }
+
+    private fun sceneBadge(value: String, color: Int) = context.label(value, 13f, color, bold = true).apply {
+        background = rounded(0xd9151e29.toInt(), 8, context)
+        maxLines = 1
+        pad(7, 3)
     }
 
     private fun cardGrid() {

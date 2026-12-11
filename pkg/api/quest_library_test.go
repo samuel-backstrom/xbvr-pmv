@@ -12,6 +12,7 @@ import (
 	"github.com/emicklei/go-restful/v3"
 	"github.com/jinzhu/gorm"
 	"github.com/xbapps/xbvr/pkg/config"
+	"github.com/xbapps/xbvr/pkg/models"
 	"golang.org/x/crypto/bcrypt"
 )
 
@@ -31,6 +32,8 @@ func TestQuestCatalogPagesIncludeScenesWithoutFilesAndRequirePlayerAuth(t *testi
 			t.Fatal(err)
 		}
 	}
+
+	migrateQuestCatalogFixture(t, db)
 
 	previous := config.Config.Interfaces.DeoVR
 	t.Cleanup(func() { config.Config.Interfaces.DeoVR = previous })
@@ -186,4 +189,11 @@ func questLibraryRequest(server http.Handler, path, body string) *httptest.Respo
 	response := httptest.NewRecorder()
 	server.ServeHTTP(response, req)
 	return response
+}
+
+func migrateQuestCatalogFixture(t *testing.T, db *gorm.DB) {
+	t.Helper()
+	if err := db.AutoMigrate(&models.Scene{}, &models.File{}, &models.Volume{}, &models.History{}).Error; err != nil {
+		t.Fatal(err)
+	}
 }

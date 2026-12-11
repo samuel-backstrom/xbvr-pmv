@@ -9,7 +9,19 @@ import java.net.URLEncoder
 
 internal data class Collection(val name: String, val entries: List<URI>)
 
-internal data class CatalogScene(val id: Long, val title: String, val thumbnail: URI?, val durationMs: Long)
+internal data class CatalogScene(
+    val id: Long,
+    val title: String,
+    val thumbnail: URI?,
+    val durationMs: Long,
+    val studio: String = "",
+    val dateReleased: String = "",
+    val localVideoAvailable: Boolean = false,
+    val watched: Boolean = false,
+    val inProgress: Boolean = false,
+    val hidden: Boolean = false,
+    val watchLater: Boolean? = null,
+)
 internal data class CatalogPage(val scenes: List<CatalogScene>, val nextOffset: Int?)
 internal data class WatchLaterUpdate(val scene: Scene?, val failure: Throwable?)
 internal class XbvrHttpException(val status: Int) : IOException("XBVR returned HTTP $status.")
@@ -63,10 +75,17 @@ internal class XbvrClient(server: String, private val username: String, private 
         val data = request(endpoint.resolve("quest/catalog?$parameters"))
         val scenes = data.getJSONArray("scenes").objects().map { scene ->
             CatalogScene(
-                scene.getLong("id"),
-                scene.optString("title").ifBlank { "Untitled scene" },
-                resolveLibraryAsset(scene.optString("thumbnailImage")),
-                scene.optLong("duration"),
+                id = scene.getLong("id"),
+                title = scene.optString("title").ifBlank { "Untitled scene" },
+                thumbnail = resolveLibraryAsset(scene.optString("thumbnailImage")),
+                durationMs = scene.optLong("duration"),
+                studio = scene.optString("studio"),
+                dateReleased = scene.optString("dateReleased"),
+                localVideoAvailable = scene.optBoolean("localVideoAvailable"),
+                watched = scene.optBoolean("watched"),
+                inProgress = scene.optBoolean("inProgress"),
+                hidden = scene.optBoolean("hidden"),
+                watchLater = if (scene.isNull("watchLater")) null else scene.getBoolean("watchLater"),
             )
         }.toList()
         val nextOffset = if (data.isNull("nextOffset")) null else data.getInt("nextOffset")
