@@ -16,6 +16,9 @@ func markSceneWatched(db *gorm.DB, sceneID uint, requireProgress bool) (bool, er
 	if sceneID == 0 {
 		return false, gorm.ErrRecordNotFound
 	}
+	watchLaterMu.Lock()
+	defer watchLaterMu.Unlock()
+
 	tx := db.Begin()
 	if tx.Error != nil {
 		return false, tx.Error

@@ -6,6 +6,7 @@ import android.os.Bundle
 import android.util.LruCache
 import android.view.Surface
 import android.widget.FrameLayout
+import android.widget.ImageView
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
@@ -49,6 +50,14 @@ import java.net.HttpURLConnection
 import java.net.URI
 import kotlin.math.atan2
 
+internal enum class CatalogDestination(val title: String, val emptyMessage: String, val view: String? = null) {
+    CONTINUE_WATCHING("Continue Watching", "There are no unfinished scenes.", view = "in-progress"),
+    WATCH_LATER("Watch Later", "Save scenes to Watch Later from their details.", view = "watch-later"),
+    ALL_SCENES("All Scenes", "There are no scenes in this catalog."),
+    SEARCH("Search", "No scenes match your search."),
+    HIDDEN("Hidden", "There are no hidden scenes."),
+}
+
 class QuestActivity : AppSystemActivity() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     // XBVR's HereSphere handlers share a POST body buffer, so keep our metadata requests serial.
@@ -57,12 +66,17 @@ class QuestActivity : AppSystemActivity() {
         override fun sizeOf(key: URI, value: Bitmap) = value.allocationByteCount
     }
     private val preferences by lazy { getSharedPreferences("xbvr_connection", MODE_PRIVATE) }
+    private val playbackPreferences by lazy { getSharedPreferences("xbvr_playback_bookmarks", MODE_PRIVATE) }
     private var libraryEntity: Entity? = null
     private var controlsEntity: Entity? = null
     private var videoEntity: Entity? = null
     private var libraryPanel: LibraryPanel? = null
     private var controlsPanel: ControlsPanel? = null
     private var client: XbvrClient? = null
+    private var libraryView = LibraryView.CONNECTION
+    private var catalog = CatalogLocation(CatalogDestination.ALL_SCENES)
+    private var searchDraft = ""
+    private var legacyServer = false
     private var collections = emptyList<Collection>()
     private var collectionIndex = 0
     private var pageIndex = 0
@@ -73,7 +87,20 @@ class QuestActivity : AppSystemActivity() {
     private var playbackError: String? = null
     private var resumeAfterFocus = false
 
-    private data class Playback(val title: String, val stream: Stream, val format: VideoFormat)
+    private enum class LibraryView { CONNECTION, HOME, CATALOG }
+
+    private data class CatalogLocation(
+        val destination: CatalogDestination,
+        val offset: Int = 0,
+        val previousOffsets: List<Int> = emptyList(),
+        val page: CatalogPage? = null,
+        val ordinaryCatalog: CatalogLocation? = null,
+        val query: String = "",
+    )
+
+    private data class Playback(
+        val title: String, val stream: Stream, val format: VideoFormat, val bookmark: PlaybackBookmark?,
+    )
 
     override fun registerFeatures(): List<SpatialFeature> = listOf(VRFeature(this)) + developmentFeatures()
 
@@ -95,7 +122,11 @@ class QuestActivity : AppSystemActivity() {
     override fun registerPanels(): List<PanelRegistration> = listOf(
         uiPanel(R.id.library_panel, 1000f, 620f, 1.68f, 1.04f) { root ->
             libraryPanel = LibraryPanel(root)
-            if (client == null) showConnection() else renderCatalog()
+            when (libraryView) {
+                LibraryView.CONNECTION -> showConnection()
+                LibraryView.HOME -> showHome()
+                LibraryView.CATALOG -> returnToCatalog()
+            }
         },
         uiPanel(R.id.controls_panel, 580f, 127f, 1.10f, 0.24f) { root ->
             controlsPanel = ControlsPanel(root, ::backToLibrary, ::togglePlayback, ::recenter, ::seekTo)
@@ -141,10 +172,11 @@ class QuestActivity : AppSystemActivity() {
 
     private fun showConnection() {
         browseJob?.cancel()
+        libraryView = LibraryView.CONNECTION
         libraryPanel?.connectionForm(
             savedAddress = preferences.getString("address", "").orEmpty(),
             connected = client != null,
-            back = ::renderCatalog,
+            back = { if (legacyServer) renderExportedCatalog() else showHome() },
             connect = ::connect,
         )
     }
@@ -157,25 +189,180 @@ class QuestActivity : AppSystemActivity() {
             libraryPanel?.message(error.message.orEmpty(), error = true)
             return
         }
-        fetchCollections(next)
+        libraryPanel?.message("Connecting to XBVR…")
+        browseJob = scope.launch {
+            val result = fetch { next.catalog(limit = PAGE_SIZE) }
+            val error = result.exceptionOrNull()
+            if (error is XbvrHttpException && error.status == HttpURLConnection.HTTP_NOT_FOUND) {
+                fetchCollections(next)
+            } else if (error != null) {
+                libraryPanel?.message(errorMessage(error), error = true)
+            } else {
+                rememberConnection(next)
+                catalog = CatalogLocation(CatalogDestination.ALL_SCENES, page = result.getOrThrow())
+                searchDraft = ""
+                legacyServer = false
+                showHome()
+            }
+        }
+    }
+
+    private fun rememberConnection(next: XbvrClient) {
+        preferences.edit().putString("address", next.endpoint.toString()).apply()
+        client = next
+    }
+
+    private fun showHome() {
+        browseJob?.cancel()
+        libraryView = LibraryView.HOME
+        libraryPanel?.home(
+            destinations = CatalogDestination.entries.filter { it != CatalogDestination.HIDDEN }.map { destination ->
+                destination.title to { openCatalog(destination) }
+            },
+            settings = ::showConnection,
+        )
+    }
+
+    private fun openCatalog(destination: CatalogDestination) {
+        if (catalog.destination != destination || destination.view != null) {
+            catalog = CatalogLocation(destination)
+            if (destination == CatalogDestination.SEARCH) searchDraft = ""
+        }
+        renderCatalog()
+    }
+
+    private fun submitSearch() {
+        catalog = CatalogLocation(CatalogDestination.SEARCH, query = searchDraft.trim())
+        searchDraft = catalog.query
+        renderCatalog()
+    }
+
+    private fun renderCatalog() {
+        browseJob?.cancel()
+        libraryView = LibraryView.CATALOG
+        val api = client ?: return
+        showCatalogPage()
+        val location = catalog
+        if (location.page != null || (location.destination == CatalogDestination.SEARCH && location.query.isEmpty())) return
+
+        browseJob = scope.launch {
+            val page = fetch {
+                api.catalog(
+                    offset = location.offset,
+                    limit = PAGE_SIZE,
+                    hidden = location.destination == CatalogDestination.HIDDEN,
+                    query = location.query,
+                    view = location.destination.view,
+                )
+            }
+            page.fold(
+                onSuccess = {
+                    val previous = location.previousOffsets.lastOrNull()
+                    if (location.destination.view != null && it.scenes.isEmpty() && previous != null) {
+                        catalog = location.copy(offset = previous, previousOffsets = location.previousOffsets.dropLast(1))
+                        renderCatalog()
+                    } else {
+                        catalog = location.copy(page = it)
+                        showCatalogPage()
+                    }
+                },
+                onFailure = { showCatalogPage(errorMessage(it)) },
+            )
+        }
+    }
+
+    private fun showCatalogPage(failure: String? = null) {
+        val panel = libraryPanel ?: return
+        val location = catalog
+        val page = location.page
+        val search = location.destination == CatalogDestination.SEARCH
+        val previous = location.previousOffsets.lastOrNull()?.let { offset ->
+            {
+                catalog = location.copy(offset = offset, previousOffsets = location.previousOffsets.dropLast(1), page = null)
+                renderCatalog()
+            }
+        }
+        val next = page?.nextOffset?.let { offset ->
+            {
+                catalog = location.copy(offset = offset, previousOffsets = location.previousOffsets + location.offset, page = null)
+                renderCatalog()
+            }
+        }
+        val catalogAction: Pair<String, () -> Unit>? = when {
+            location.ordinaryCatalog != null -> "Back to All Scenes" to {
+                catalog = location.ordinaryCatalog
+                renderCatalog()
+            }
+            location.destination == CatalogDestination.ALL_SCENES -> "Hidden" to {
+                catalog = CatalogLocation(CatalogDestination.HIDDEN, ordinaryCatalog = location)
+                renderCatalog()
+            }
+            location.destination == CatalogDestination.WATCH_LATER -> "Refresh" to ::refreshCatalog
+            else -> null
+        }
+        panel.catalogPage(
+            title = location.destination.title,
+            pageNumber = location.previousOffsets.size + 1,
+            hasScenes = page?.scenes?.isNotEmpty() == true,
+            home = if (location.ordinaryCatalog == null) ::showHome else null,
+            previous = previous,
+            next = next,
+            catalogAction = catalogAction,
+            search = if (search) LibraryPanel.SearchInput(searchDraft, { searchDraft = it }, ::submitSearch) else null,
+        )
+        when {
+            search && location.query.isEmpty() -> Unit
+            failure != null -> panel.browseState(
+                if (search) "Search failed. $failure" else failure,
+                retry = ::renderCatalog,
+            )
+            page == null -> panel.browseState(if (search) "Searching XBVR…" else "Loading scenes…")
+            page.scenes.isEmpty() -> panel.browseState(location.destination.emptyMessage)
+            else -> {
+                browseJob = scope.launch {
+                    for ((index, scene) in page.scenes.withIndex()) {
+                        val subtitle = if (scene.durationMs > 0) playbackTime(scene.durationMs) else ""
+                        val artwork = panel.card(index, scene.title, subtitle) { openScene(scene.id) }
+                        loadArtwork(artwork, scene.thumbnail)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun returnToCatalog() {
+        when {
+            legacyServer -> renderExportedCatalog()
+            catalog.destination == CatalogDestination.WATCH_LATER -> refreshCatalog()
+            else -> renderCatalog()
+        }
+    }
+
+    private fun refreshCatalog() {
+        catalog = catalog.copy(page = null)
+        renderCatalog()
     }
 
     private fun fetchCollections(next: XbvrClient) {
         browseJob?.cancel()
         libraryPanel?.message("Connecting to XBVR…")
         browseJob = scope.launch {
-            val result = apiRequest { next.library() } ?: return@launch
-            preferences.edit().putString("address", next.endpoint.toString()).apply()
-            client = next
+            val result = fetch { next.library() }.getOrElse {
+                libraryPanel?.message(errorMessage(it), error = true)
+                return@launch
+            }
+            rememberConnection(next)
+            legacyServer = true
             collections = result
             collectionIndex = 0
             pageIndex = 0
-            renderCatalog()
+            renderExportedCatalog()
         }
     }
 
-    private fun renderCatalog() {
+    private fun renderExportedCatalog() {
         browseJob?.cancel()
+        libraryView = LibraryView.CATALOG
         val api = client ?: return
         val panel = libraryPanel ?: return
         val entries = collections.getOrNull(collectionIndex)?.entries.orEmpty()
@@ -183,8 +370,8 @@ class QuestActivity : AppSystemActivity() {
             collections, collectionIndex, pageIndex, (entries.size + PAGE_SIZE - 1) / PAGE_SIZE,
             settings = ::showConnection,
             refresh = { fetchCollections(api) },
-            select = { collectionIndex = it; pageIndex = 0; renderCatalog() },
-            changePage = { pageIndex = it; renderCatalog() },
+            select = { collectionIndex = it; pageIndex = 0; renderExportedCatalog() },
+            changePage = { pageIndex = it; renderExportedCatalog() },
         )
         val page = entries.drop(pageIndex * PAGE_SIZE).take(PAGE_SIZE)
         if (page.isEmpty()) return
@@ -197,28 +384,77 @@ class QuestActivity : AppSystemActivity() {
                     continue
                 }
                 val item = metadata.getOrThrow()
-                val image = panel.card(index, item) { open(entry) }
-                val thumbnail = item.thumbnail ?: continue
-                launch(Dispatchers.IO) {
-                    val bitmap = thumbnails.get(thumbnail) ?: loadThumbnail(thumbnail)?.also {
-                        thumbnails.put(thumbnail, it)
-                    }
-                    if (bitmap != null) withContext(Dispatchers.Main) { image?.setImageBitmap(bitmap) }
-                }
+                val subtitle = listOf(
+                    item.format.label, item.durationMs.takeIf { it > 0 }?.let(::playbackTime).orEmpty(),
+                ).filter(String::isNotBlank).joinToString("  ·  ")
+                val artwork = panel.card(index, item.title, subtitle) { openDetails { api.scene(entry, playback = true) } }
+                loadArtwork(artwork, item.thumbnail)
             }
             panel.message("${entries.size} ${if (entries.size == 1) "video" else "videos"}")
         }
     }
 
-    private fun open(entry: URI) {
-        browseJob?.cancel()
+    private fun openScene(id: Long) {
         val api = client ?: return
-        libraryPanel?.message("Loading video…")
+        openDetails(id) { api.scene(id) }
+    }
+
+    private fun openDetails(id: Long? = null, request: () -> Scene) {
+        browseJob?.cancel()
+        val panel = libraryPanel ?: return
+        panel.detailsState("Loading scene…", back = ::returnToCatalog)
         browseJob = scope.launch {
-            val item = apiRequest { api.scene(entry, playback = true) } ?: return@launch
-            libraryPanel?.details(item, back = ::renderCatalog) { stream, format ->
-                beginPlayback(Playback(item.title, stream, format))
+            val scene = fetch(request).getOrElse { error ->
+                panel.detailsState(errorMessage(error), back = ::returnToCatalog, retry = { openDetails(id, request) })
+                return@launch
             }
+            showDetails(panel, scene, id)
+        }
+    }
+
+    private fun CoroutineScope.showDetails(
+        panel: LibraryPanel,
+        scene: Scene,
+        id: Long?,
+        watchLaterError: Pair<String, () -> Unit>? = null,
+    ) {
+        val toggle = if (id != null && scene.watchLater != null) {
+            { updateWatchLater(id, !scene.watchLater) }
+        } else null
+        val artwork = panel.details(
+            scene, back = ::returnToCatalog, watchLaterAction = toggle, watchLaterError = watchLaterError,
+        ) { stream, format ->
+            beginPlayback(Playback(scene.title, stream, format, loadBookmark(stream)))
+        }
+        loadArtwork(artwork, scene.thumbnail)
+    }
+
+    private fun updateWatchLater(id: Long, saved: Boolean) {
+        val api = client ?: return
+        val panel = libraryPanel ?: return
+        browseJob?.cancel()
+        panel.detailsState("Updating Watch Later…", back = ::returnToCatalog)
+        browseJob = scope.launch {
+            val result = fetch { api.updateWatchLater(id, saved) }.getOrElse { WatchLaterUpdate(null, it) }
+            val retry = { updateWatchLater(id, saved) }
+            val scene = result.scene
+            val failure = result.failure
+            if (scene == null) {
+                panel.detailsState("Could not confirm the Watch Later state.", back = ::returnToCatalog, retry = retry)
+            } else {
+                val error = failure?.let { "Could not update Watch Later. ${errorMessage(it)}" to retry }
+                showDetails(panel, scene, id, watchLaterError = error)
+            }
+        }
+    }
+
+    private fun CoroutineScope.loadArtwork(artwork: ImageView?, thumbnail: URI?) {
+        if (artwork == null || thumbnail == null) return
+        launch {
+            val bitmap = withContext(Dispatchers.IO) {
+                thumbnails.get(thumbnail) ?: loadThumbnail(thumbnail)?.also { thumbnails.put(thumbnail, it) }
+            }
+            bitmap?.let(artwork::setImageBitmap)
         }
     }
 
@@ -230,15 +466,26 @@ class QuestActivity : AppSystemActivity() {
         Result.failure(error)
     }
 
-    private suspend fun <T> apiRequest(request: () -> T): T? = fetch(request).getOrElse { error ->
-        val text = when (error) {
-            is java.net.ConnectException, is java.net.SocketTimeoutException, is java.net.UnknownHostException ->
-                "Could not reach XBVR. Check the address and Wi-Fi connection."
-            is IOException -> error.message ?: "Could not read the XBVR response."
-            else -> "That address did not return an XBVR response."
+    private fun errorMessage(error: Throwable): String = when (error) {
+        is java.net.ConnectException, is java.net.SocketTimeoutException, is java.net.UnknownHostException ->
+            "Could not reach XBVR. Check the address and Wi-Fi connection."
+        is XbvrHttpException -> when (error.status) {
+            HttpURLConnection.HTTP_UNAVAILABLE -> "Enable DeoVR/HereSphere in XBVR and try again."
+            HttpURLConnection.HTTP_NOT_FOUND -> "XBVR could not find this item."
+            else -> error.message.orEmpty()
         }
-        libraryPanel?.message(text, error = true)
-        null
+        is IOException -> error.message ?: "Could not read the XBVR response."
+        else -> "That address did not return an XBVR response."
+    }
+
+    private fun loadBookmark(stream: Stream): PlaybackBookmark? {
+        val key = client?.bookmarkKey(stream) ?: return null
+        val position = playbackPreferences.getLong(key, -1).takeIf { it >= 0 }
+        return PlaybackBookmark(position) { positionMs ->
+            val editor = playbackPreferences.edit()
+            if (positionMs == null) editor.remove(key) else editor.putLong(key, positionMs)
+            editor.apply()
+        }
     }
 
     private fun beginPlayback(playback: Playback) {
@@ -250,6 +497,7 @@ class QuestActivity : AppSystemActivity() {
             VideoFormat.VR360_TB -> R.id.video_360_tb
             else -> return
         }
+        browseJob?.cancel()
         stopPlayback()
         activePlayback = playback
         libraryEntity?.setComponent(Visible(false))
@@ -281,6 +529,13 @@ class QuestActivity : AppSystemActivity() {
         player = ExoPlayer.Builder(this).build().apply {
             setVideoSurface(surface)
             addListener(object : Player.Listener {
+                override fun onPlaybackStateChanged(playbackState: Int) {
+                    when (playbackState) {
+                        Player.STATE_READY -> playback.bookmark?.onReady()
+                        Player.STATE_ENDED -> playback.bookmark?.onEnded()
+                    }
+                }
+
                 override fun onPlayerError(error: PlaybackException) {
                     playbackError = when (error.errorCode) {
                         PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
@@ -291,7 +546,9 @@ class QuestActivity : AppSystemActivity() {
                     updateControls()
                 }
             })
-            setMediaItem(MediaItem.fromUri(playback.stream.url.toASCIIString()))
+            val item = MediaItem.fromUri(playback.stream.url.toASCIIString())
+            val startPosition = playback.bookmark?.startPositionMs
+            if (startPosition == null) setMediaItem(item) else setMediaItem(item, startPosition)
             prepare()
             playWhenReady = true
         }
@@ -301,6 +558,7 @@ class QuestActivity : AppSystemActivity() {
         val active = player ?: return
         if (active.playWhenReady && active.playbackState != Player.STATE_ENDED) {
             active.pause()
+            savePlaybackPosition()
         } else {
             if (active.playbackState == Player.STATE_ENDED) active.seekTo(0)
             active.play()
@@ -312,7 +570,13 @@ class QuestActivity : AppSystemActivity() {
         val active = player ?: return
         if (active.isCurrentMediaItemSeekable && active.duration > 0) {
             active.seekTo(active.duration * progress / 1000)
+            savePlaybackPosition()
         }
+    }
+
+    private fun savePlaybackPosition() {
+        val active = player ?: return
+        if (active.playerError == null) activePlayback?.bookmark?.record(active.currentPosition)
     }
 
     private fun updateControls() {
@@ -333,6 +597,7 @@ class QuestActivity : AppSystemActivity() {
 
     private fun stopPlayback() {
         playbackClock?.cancel()
+        savePlaybackPosition()
         player?.release()
         player = null
         videoEntity?.destroy()
@@ -347,7 +612,7 @@ class QuestActivity : AppSystemActivity() {
         controlsEntity?.setComponent(Visible(false))
         libraryEntity?.setComponent(Transform(viewerForward().offset(0f, 1.65f)))
         libraryEntity?.setComponent(Visible(true))
-        renderCatalog()
+        if (catalog.destination == CatalogDestination.CONTINUE_WATCHING) refreshCatalog() else returnToCatalog()
     }
 
     override fun onRecenter(isUserInitiated: Boolean) {
@@ -384,6 +649,7 @@ class QuestActivity : AppSystemActivity() {
             SessionState.VISIBLE -> {
                 resumeAfterFocus = player?.playWhenReady == true
                 player?.pause()
+                savePlaybackPosition()
             }
             SessionState.FOCUSED -> {
                 if (resumeAfterFocus) player?.play()
@@ -395,6 +661,7 @@ class QuestActivity : AppSystemActivity() {
 
     override fun onPause() {
         player?.pause()
+        savePlaybackPosition()
         super.onPause()
     }
 

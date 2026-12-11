@@ -70,6 +70,59 @@ class XbvrClientTest {
     }
 
     @Test
+    fun browsesCatalogPagesAndOpensDetailsWithoutDependingOnPlayback() = MockWebServer().use { server ->
+        val base = server.url("/xbvr/")
+        server.enqueueJson("""
+            {"access":1,"scenes":[{"id":42,"title":"Playable","thumbnailImage":"/imghm/42/image.jpg","duration":60000}],"nextOffset":1}
+        """)
+        server.enqueueJson("""
+            {"access":1,"scenes":[{"id":43,"title":"Missing file"}]}
+        """)
+        server.enqueueJson("""
+            {"access":1,"id":43,"title":"Missing file","description":"Description","studio":"Studio","performers":["Performer"],"media":[]}
+        """)
+        server.enqueueJson("""
+            {"access":1,"id":42,"title":"Playable","media":[
+                {"name":"1080p","sources":[{"url":"/api/dms/file/8?dnt=true","videoProjection":"180_sbs","version":"v1"}]},
+                {"name":"Trailer","sources":[{"url":"https://external.invalid/api/dms/file/9"}]},
+                {"name":"Other route","sources":[{"url":"/redirect"}]}
+            ]}
+        """)
+
+        val client = XbvrClient(base.toString(), "viewer", "test-password")
+        val first = client.catalog(limit = 1)
+        assertEquals(42L, first.scenes.single().id)
+        assertEquals("${base}imghm/42/image.jpg", first.scenes.single().thumbnail.toString())
+        assertEquals(1, first.nextOffset)
+        val second = client.catalog(offset = first.nextOffset!!, limit = 1)
+        assertEquals("Missing file", second.scenes.single().title)
+        assertEquals(null, second.nextOffset)
+        val missing = client.scene(second.scenes.single().id)
+        assertEquals("Description", missing.description)
+        assertEquals("Studio", missing.studio)
+        assertEquals(listOf("Performer"), missing.performers)
+        assertTrue(missing.streams.isEmpty())
+        val stream = client.scene(first.scenes.single().id).streams.single()
+        assertEquals("${base}api/dms/file/8?dnt=true", stream.url.toString())
+        assertEquals(VideoFormat.VR180_SBS, stream.format)
+        assertEquals("v1", stream.version)
+
+        for (path in listOf(
+            "/xbvr/heresphere/quest/catalog?offset=0&limit=1",
+            "/xbvr/heresphere/quest/catalog?offset=1&limit=1",
+            "/xbvr/heresphere/quest/scenes/43",
+            "/xbvr/heresphere/quest/scenes/42",
+        )) {
+            val request = server.takeRequest()
+            assertEquals(path, request.path)
+            assertEquals("POST", request.method)
+            val payload = JSONObject(request.body.readUtf8())
+            assertEquals("viewer", payload.getString("username"))
+            assertEquals("test-password", payload.getString("password"))
+        }
+    }
+
+    @Test
     fun reportsInvalidCredentialsAndRefusesRedirects() = MockWebServer().use { server ->
         val base = server.url("/").toString()
         server.enqueueJson("""{"access":-1,"library":[{"name":"Login Failed"}]}""")

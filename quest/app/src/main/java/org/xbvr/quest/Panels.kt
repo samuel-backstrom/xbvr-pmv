@@ -6,11 +6,15 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
+import android.text.Editable
 import android.text.InputType
 import android.text.TextUtils
+import android.text.TextWatcher
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.Button
 import android.widget.EditText
@@ -166,6 +170,75 @@ internal class LibraryPanel(root: FrameLayout) {
         pad(12, 3)
     }
 
+    fun home(destinations: List<Pair<String, () -> Unit>>, settings: () -> Unit) {
+        clear()
+        toolbar.addSpaced(context.button("Server", action = settings), horizontal = true)
+        body.addSpaced(context.label("Library", 29f, bold = true))
+        destinations.forEach { (title, open) ->
+            body.addSpaced(context.button(title, primary = true, action = open).apply { minHeight = context.dp(64) })
+        }
+    }
+
+    data class SearchInput(val text: String, val edit: (String) -> Unit, val submit: () -> Unit)
+
+    fun catalogPage(title: String, pageNumber: Int, hasScenes: Boolean, home: (() -> Unit)?,
+                    previous: (() -> Unit)?, next: (() -> Unit)?, catalogAction: Pair<String, () -> Unit>? = null,
+                    search: SearchInput? = null) {
+        clear()
+        home?.let { toolbar.addSpaced(context.button("Home", action = it), horizontal = true) }
+        catalogAction?.let { (label, action) ->
+            toolbar.addSpaced(context.button(label, action = action), horizontal = true)
+        }
+        if (search == null) {
+            body.addSpaced(context.label(title, 24f, bold = true))
+        } else {
+            searchField(search)
+        }
+        if (hasScenes) cardGrid()
+        pageControls("Page $pageNumber", previous, next)
+    }
+
+    private fun searchField(search: SearchInput) {
+        val row = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
+        val input = field("Search the library", "Title, performer, or studio", InputType.TYPE_TEXT_VARIATION_NORMAL)
+        input.setText(search.text)
+        input.setSelection(input.length())
+        input.imeOptions = EditorInfo.IME_ACTION_SEARCH
+        input.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(text: CharSequence, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(text: CharSequence, start: Int, before: Int, count: Int) = search.edit(text.toString())
+            override fun afterTextChanged(text: Editable) = Unit
+        })
+        val submit = {
+            context.getSystemService(InputMethodManager::class.java)?.hideSoftInputFromWindow(input.windowToken, 0)
+            search.submit()
+        }
+        input.setOnEditorActionListener { _, action, event ->
+            val enter = event?.keyCode == KeyEvent.KEYCODE_ENTER || event?.keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER
+            val handled = action == EditorInfo.IME_ACTION_SEARCH || enter
+            if (handled && (event == null || event.action == KeyEvent.ACTION_UP)) submit()
+            handled
+        }
+        row.addView(input, LinearLayout.LayoutParams(0, context.dp(42), 1f).apply {
+            marginEnd = context.dp(10)
+        })
+        row.addView(context.button("Search", primary = true, action = submit))
+        body.addSpaced(row)
+    }
+
+    fun browseState(text: String, retry: (() -> Unit)? = null) {
+        body.addSpaced(context.label(text, 19f, if (retry == null) secondary else errorColor))
+        if (retry != null) {
+            body.addSpaced(context.button("Retry", primary = true, action = retry))
+        }
+    }
+
+    fun detailsState(text: String, back: () -> Unit, retry: (() -> Unit)? = null) {
+        clear()
+        toolbar.addSpaced(context.button("Back to library", action = back), horizontal = true)
+        browseState(text, retry)
+    }
+
     fun catalog(collections: List<Collection>, selected: Int, page: Int, pageCount: Int,
                 settings: () -> Unit, refresh: () -> Unit, select: (Int) -> Unit, changePage: (Int) -> Unit) {
         clear()
@@ -191,6 +264,15 @@ internal class LibraryPanel(root: FrameLayout) {
         } else {
             body.addSpaced(context.label(collections[selected].name, 20f, bold = true))
         }
+        cardGrid()
+        pageControls(
+            "${page + 1} / $pageCount",
+            if (page > 0) ({ changePage(page - 1) }) else null,
+            if (page + 1 < pageCount) ({ changePage(page + 1) }) else null,
+        )
+    }
+
+    private fun cardGrid() {
         val cards = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
         body.addView(cards, LinearLayout.LayoutParams(-1, 0, 1f))
         for (row in 0 until 2) {
@@ -205,21 +287,23 @@ internal class LibraryPanel(root: FrameLayout) {
                 })
             }
         }
-        if (pageCount > 1) {
-            val pager = LinearLayout(context).apply {
-                gravity = Gravity.CENTER
-                pad(0, 7)
-            }
-            val previous = context.button("Previous") { changePage(page - 1) }.apply { isEnabled = page > 0 }
-            val next = context.button("Next") { changePage(page + 1) }.apply { isEnabled = page + 1 < pageCount }
-            pager.addSpaced(previous, horizontal = true)
-            pager.addSpaced(context.label("${page + 1} / $pageCount", 15f, secondary), horizontal = true)
-            pager.addSpaced(next, horizontal = true)
-            body.addView(pager)
-        }
     }
 
-    fun card(index: Int, scene: Scene, open: () -> Unit): ImageView? {
+    private fun pageControls(label: String, previous: (() -> Unit)?, next: (() -> Unit)?) {
+        if (previous == null && next == null) return
+        val pager = LinearLayout(context).apply {
+            gravity = Gravity.CENTER
+            pad(0, 7)
+        }
+        val back = context.button("Previous") { previous?.invoke() }.apply { isEnabled = previous != null }
+        val forward = context.button("Next") { next?.invoke() }.apply { isEnabled = next != null }
+        pager.addSpaced(back, horizontal = true)
+        pager.addSpaced(context.label(label, 15f, secondary), horizontal = true)
+        pager.addSpaced(forward, horizontal = true)
+        body.addView(pager)
+    }
+
+    fun card(index: Int, title: String, subtitle: String, open: () -> Unit): ImageView? {
         val slot = body.findViewWithTag<FrameLayout>("card-$index") ?: return null
         val card = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
@@ -236,16 +320,13 @@ internal class LibraryPanel(root: FrameLayout) {
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }
         card.addView(image, LinearLayout.LayoutParams(-1, 0, 1f))
-        val title = context.label(scene.title, 16f, bold = true).apply {
+        val titleView = context.label(title, 16f, bold = true).apply {
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
             pad(12, 5)
         }
-        card.addView(title)
-        val info = if (scene.durationMs > 0) {
-            "${scene.format.label}  ·  ${playbackTime(scene.durationMs)}"
-        } else scene.format.label
-        card.addView(context.label(info, 13f, secondary).apply { pad(12, 4) })
+        card.addView(titleView)
+        if (subtitle.isNotBlank()) card.addView(context.label(subtitle, 13f, secondary).apply { pad(12, 4) })
         slot.removeAllViews()
         slot.addView(card, FrameLayout.LayoutParams(-1, -1))
         return image
@@ -260,37 +341,84 @@ internal class LibraryPanel(root: FrameLayout) {
         }, FrameLayout.LayoutParams(-1, -1))
     }
 
-    fun details(scene: Scene, back: () -> Unit, start: (Stream, VideoFormat) -> Unit) {
+    fun details(
+        scene: Scene,
+        back: () -> Unit,
+        watchLaterAction: (() -> Unit)? = null,
+        watchLaterError: Pair<String, () -> Unit>? = null,
+        start: (Stream, VideoFormat) -> Unit,
+    ): ImageView? {
         clear()
         toolbar.addSpaced(context.button("Back to library", action = back), horizontal = true)
+        if (watchLaterAction != null) {
+            val label = if (scene.watchLater == true) "Remove from Watch Later" else "Add to Watch Later"
+            toolbar.addSpaced(context.button(label, action = watchLaterAction), horizontal = true)
+        }
         val scroll = ScrollView(context)
         val details = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
         body.addView(scroll, LinearLayout.LayoutParams(-1, -1))
         scroll.addView(details)
-        details.addSpaced(context.label(scene.title, 26f, bold = true))
-        if (scene.streams.isEmpty()) {
-            details.addSpaced(context.label("XBVR did not return a playable stream for this video.", 17f, secondary))
-            return
+        if (watchLaterError != null) {
+            val (message, retry) = watchLaterError
+            details.addSpaced(context.label(message, 17f, errorColor))
+            details.addSpaced(context.button("Retry Watch Later update", action = retry))
         }
-        if (scene.format == VideoFormat.UNSUPPORTED) {
-            details.addSpaced(context.label("This video uses a projection the MVP cannot render.", 17f, secondary))
-            return
-        }
-        if (scene.format == VideoFormat.UNKNOWN) {
-            details.addSpaced(context.label("Choose how this video was encoded.", 17f, secondary))
-            for (format in VideoFormat.entries.filter { it < VideoFormat.UNKNOWN }) {
-                details.addSpaced(context.button(format.label, primary = format == VideoFormat.VR180_SBS) {
-                    start(scene.streams.first(), format)
+        val overview = LinearLayout(context).apply { gravity = Gravity.TOP }
+        details.addSpaced(overview)
+        val artwork = scene.thumbnail?.let {
+            ImageView(context).apply {
+                scaleType = ImageView.ScaleType.FIT_CENTER
+                setBackgroundColor(imagePlaceholder)
+                contentDescription = "Scene artwork"
+                overview.addView(this, LinearLayout.LayoutParams(context.dp(325), context.dp(210)).apply {
+                    marginEnd = context.dp(18)
                 })
             }
-            return
         }
-        details.addSpaced(context.label(scene.format.label, 17f, secondary))
-        scene.streams.forEachIndexed { index, stream ->
-            val label = if (scene.streams.size == 1) "Play video" else "Play ${stream.name}"
-            details.addSpaced(context.button(label, primary = index == 0) { start(stream, scene.format) })
+        val metadata = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+        overview.addView(metadata, LinearLayout.LayoutParams(0, -2, 1f))
+        metadata.addSpaced(context.label(scene.title, 26f, bold = true))
+        val summary = listOf(
+            scene.studio, scene.dateReleased, scene.durationMs.takeIf { it > 0 }?.let(::playbackTime).orEmpty(),
+        ).filter(String::isNotBlank).joinToString("  ·  ")
+        if (summary.isNotBlank()) metadata.addSpaced(context.label(summary, 16f, secondary))
+        if (scene.performers.isNotEmpty()) {
+            metadata.addSpaced(context.label(scene.performers.joinToString(", "), 16f, secondary))
         }
+        if (scene.description.isNotBlank()) metadata.addSpaced(context.label(scene.description, 16f))
+
+        if (scene.streams.isEmpty()) {
+            details.addSpaced(context.label("No playable video is available from XBVR.", 17f, secondary))
+        }
+        scene.streams.forEach { stream ->
+            val single = scene.streams.size == 1
+            when (stream.format) {
+                VideoFormat.UNSUPPORTED -> {
+                    val name = if (single) "This video" else stream.name
+                    details.addSpaced(context.label("$name uses an unsupported projection.", 17f, secondary))
+                }
+                VideoFormat.UNKNOWN -> {
+                    val label = if (single) "Choose the video projection" else "Choose the projection for ${stream.name}"
+                    details.addSpaced(context.label(label, 17f, secondary))
+                    val options = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
+                    details.addSpaced(options)
+                    for (format in VideoFormat.entries.filter { it < VideoFormat.UNKNOWN }) {
+                        options.addSpaced(context.button(format.label, primary = format == VideoFormat.VR180_SBS) {
+                            start(stream, format)
+                        }, horizontal = true)
+                    }
+                }
+                else -> {
+                    val label = if (single) "Play video" else "Play ${stream.name}"
+                    details.addSpaced(context.button("$label  ·  ${stream.format.label}", primary = true) {
+                        start(stream, stream.format)
+                    })
+                }
+            }
+        }
+        return artwork
     }
+
 }
 
 internal class ControlsPanel(root: FrameLayout, library: () -> Unit, toggle: () -> Unit,

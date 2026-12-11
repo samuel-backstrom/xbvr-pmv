@@ -201,25 +201,6 @@ func (i *Scene) Save() error {
 	return nil
 }
 
-func (i *Scene) SetWatchLater(db *gorm.DB, saved bool) error {
-	position := 0
-	if saved {
-		if err := db.Model(&Scene{}).Where("watchlist = ?", true).Select("COALESCE(MAX(queue_position), 0)").Row().Scan(&position); err != nil {
-			return err
-		}
-		position++
-	}
-	if err := db.Model(&Scene{}).Where("id = ?", i.ID).Updates(map[string]interface{}{
-		"watchlist":      saved,
-		"queue_position": position,
-	}).Error; err != nil {
-		return err
-	}
-	i.Watchlist = saved
-	i.QueuePosition = position
-	return nil
-}
-
 func (i *Scene) ToJSON() ([]byte, error) {
 	return json.Marshal(i)
 }
@@ -852,6 +833,15 @@ func QuerySceneSummaries(r RequestSceneList) []SceneSummary {
 	return summaries
 }
 
+// FilterScenesInProgress applies XBVR's unfinished playback rule to scene queries.
+func FilterScenesInProgress(db *gorm.DB, inProgress bool) *gorm.DB {
+	condition := "(scenes.is_watched = 0 AND EXISTS (SELECT 1 FROM histories WHERE histories.scene_id = scenes.id GROUP BY histories.scene_id HAVING SUM(histories.duration) >= ?))"
+	if !inProgress {
+		condition = "NOT " + condition
+	}
+	return db.Where(condition, InProgressWatchThresholdSeconds)
+}
+
 func queryScenes(db *gorm.DB, r RequestSceneList) (*gorm.DB, *gorm.DB) {
 	// get config, can't reference config directly due to circular package references
 	config := getConfig(db)
@@ -863,12 +853,7 @@ func queryScenes(db *gorm.DB, r RequestSceneList) (*gorm.DB, *gorm.DB) {
 	}
 
 	if r.IsInProgress.Present() {
-		inProgress := "(scenes.is_watched = 0 AND EXISTS (SELECT 1 FROM histories WHERE histories.scene_id = scenes.id GROUP BY histories.scene_id HAVING SUM(histories.duration) >= ?))"
-		if r.IsInProgress.OrElse(true) {
-			tx = tx.Where(inProgress, InProgressWatchThresholdSeconds)
-		} else {
-			tx = tx.Where("NOT "+inProgress, InProgressWatchThresholdSeconds)
-		}
+		tx = FilterScenesInProgress(tx, r.IsInProgress.OrElse(true))
 	}
 
 	if r.PrivateTag.Present() && strings.TrimSpace(r.PrivateTag.OrElse("")) != "" {
@@ -1309,7 +1294,7 @@ func queryScenes(db *gorm.DB, r RequestSceneList) (*gorm.DB, *gorm.DB) {
 			Where("last_opened > '0001-01-01 00:00:00+00:00'").
 			Order("last_opened asc")
 	case "queue_asc":
-		tx = tx.Order("CASE WHEN queue_position = 0 THEN 1 ELSE 0 END, queue_position asc, added_date desc")
+		tx = tx.Order(WatchLaterQueueOrder)
 	case "queue_desc":
 		tx = tx.Order("CASE WHEN queue_position = 0 THEN 1 ELSE 0 END, queue_position desc, added_date desc")
 	case "scene_added_desc":

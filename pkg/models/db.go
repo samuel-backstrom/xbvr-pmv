@@ -1,6 +1,7 @@
 package models
 
 import (
+	"database/sql"
 	"strings"
 	"time"
 
@@ -8,7 +9,7 @@ import (
 	"github.com/jinzhu/gorm"
 	_ "github.com/jinzhu/gorm/dialects/mysql"
 	_ "github.com/jinzhu/gorm/dialects/sqlite"
-	_ "github.com/mattn/go-sqlite3"
+	"github.com/mattn/go-sqlite3"
 	"github.com/thoas/go-funk"
 	"github.com/xbapps/xbvr/pkg/common"
 	"github.com/xo/dburl"
@@ -54,6 +55,14 @@ func SaveWithRetry(db *gorm.DB, i interface{}) error {
 	return nil
 }
 
+// OpenDB opens a database with XBVR's SQL functions registered.
+func OpenDB(driver, dsn string) (*gorm.DB, error) {
+	if driver == "sqlite3" {
+		return gorm.Open(driver, "xbvr-sqlite3", dsn)
+	}
+	return gorm.Open(driver, dsn)
+}
+
 func GetDB() (*gorm.DB, error) {
 	if common.EnvConfig.DebugSQL {
 		log.Debug("Getting DB handle from ", common.GetCallerFunctionName())
@@ -64,7 +73,7 @@ func GetDB() (*gorm.DB, error) {
 
 	err = retry.Do(
 		func() error {
-			db, err = gorm.Open(dbConn.Driver, dbConn.DSN)
+			db, err = OpenDB(dbConn.Driver, dbConn.DSN)
 			db.LogMode(common.EnvConfig.DebugSQL)
 			if err != nil {
 				return err
@@ -92,7 +101,7 @@ func GetCommonDB() (*gorm.DB, error) {
 	}
 	err = retry.Do(
 		func() error {
-			commonConnection, err = gorm.Open(dbConn.Driver, dbConn.DSN)
+			commonConnection, err = OpenDB(dbConn.Driver, dbConn.DSN)
 			commonConnection.LogMode(common.EnvConfig.DebugSQL)
 			commonConnection.DB().SetConnMaxIdleTime(4 * time.Minute)
 			if common.DBConnectionPoolSize > 0 {
@@ -158,6 +167,9 @@ func RemoveAllLocks() {
 }
 
 func init() {
+	sql.Register("xbvr-sqlite3", &sqlite3.SQLiteDriver{ConnectHook: func(conn *sqlite3.SQLiteConn) error {
+		return conn.RegisterFunc("xbvr_lower", strings.ToLower, true)
+	}})
 	common.InitPaths()
 	common.InitLogging()
 	parseDBConnString()

@@ -790,7 +790,7 @@ func (i SceneResource) toggleList(req *restful.Request, resp *restful.Response) 
 		}
 		scene.UpdateInProgress()
 	case "watchlist":
-		if err := scene.SetWatchLater(db, !scene.Watchlist); err != nil {
+		if err := scene.ToggleWatchLater(db); err != nil {
 			APIError(req, resp, http.StatusInternalServerError, err)
 			return
 		}
@@ -815,15 +815,7 @@ func (i SceneResource) reorderQueue(req *restful.Request, resp *restful.Response
 	}
 	defer db.Close()
 
-	tx := db.Begin()
-	for position, id := range r.SceneIDs {
-		if err := tx.Model(&models.Scene{}).Where("id = ? AND watchlist = ?", id, true).Update("queue_position", position+1).Error; err != nil {
-			tx.Rollback()
-			APIError(req, resp, http.StatusInternalServerError, err)
-			return
-		}
-	}
-	if err := tx.Commit().Error; err != nil {
+	if err := models.ReorderWatchLater(db, r.SceneIDs); err != nil {
 		APIError(req, resp, http.StatusInternalServerError, err)
 		return
 	}

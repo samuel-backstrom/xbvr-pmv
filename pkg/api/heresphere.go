@@ -197,6 +197,7 @@ func (i HeresphereResource) WebService() *restful.WebService {
 		Writes(DeoScene{}))
 	ws.Route(ws.POST("/event/{scene-id}").To(i.postHeresphereEvent).
 		Metadata(restfulspec.KeyOpenAPITags, tags))
+	questLibraryResource{openDB: models.GetDB}.routes(ws)
 	return ws
 }
 
@@ -1010,11 +1011,9 @@ func ProcessHeresphereUpdates(scene *models.Scene, requestData HereSphereAuthReq
 	}
 
 	if requestData.Tags != nil && (config.Config.Interfaces.Heresphere.AllowWatchlistUpdates || config.Config.Web.SceneTrailerlist) {
-		// need to reread the tags, to handle muti threading issues and the scene record may have changed
-		// just preload the tags, preload all associations and the scene, does not reread the tags?, so just get them and update the scene
-		var tmp models.Scene
-		db.Preload("Tags").Where("id = ?", scene.ID).First(&tmp)
-		scene.Tags = tmp.Tags
+		var existingScene models.Scene
+		db.Preload("Tags").Where("id = ?", scene.ID).First(&existingScene)
+		scene.Tags = existingScene.Tags
 
 		watchlist := false
 		trailerlist := false
@@ -1026,10 +1025,10 @@ func ProcessHeresphereUpdates(scene *models.Scene, requestData HereSphereAuthReq
 				trailerlist = true
 			}
 		}
-		if tmp.Watchlist != watchlist && config.Config.Interfaces.Heresphere.AllowWatchlistUpdates {
-			if err := scene.SetWatchLater(db, watchlist); err != nil {
+		if config.Config.Interfaces.Heresphere.AllowWatchlistUpdates {
+			if changed, err := scene.SetWatchLater(db, watchlist); err != nil {
 				log.WithError(err).Warn("Failed to update Watch Later from HereSphere")
-			} else {
+			} else if changed {
 				publishSceneChanged(*scene, "list")
 			}
 		}
@@ -1324,8 +1323,12 @@ func getTrackAssignment(name string, trackAssignments *[]string) int {
 }
 
 func getHeresphereThumbnailURL(req *restful.Request, scene models.Scene) string {
+	return getProto(req) + "://" + req.Request.Host + getHeresphereThumbnailPath(scene)
+}
+
+func getHeresphereThumbnailPath(scene models.Scene) string {
 	if strings.TrimSpace(scene.CoverURL) == "" {
-		return getProto(req) + "://" + req.Request.Host + "/ui/images/blank.png"
+		return "/ui/images/blank.png"
 	}
 
 	// HereSphere can reuse page tiles when an image fails to load. Keep the
@@ -1337,7 +1340,7 @@ func getHeresphereThumbnailURL(req *restful.Request, scene models.Scene) string 
 	// Keep a version marker in the path so clients that cached the previous
 	// proxy response do not keep using it after the thumbnail route changes.
 	filename := fmt.Sprintf("scene-cover-v2-%d-%x.jpg", scene.ID, coverHash[:6])
-	return getProto(req) + "://" + req.Request.Host + "/imghm/" + fmt.Sprint(scene.ID) + "/" + filename
+	return fmt.Sprintf("/imghm/%d/%s", scene.ID, filename)
 }
 
 func (fs *StringOrInt) UnmarshalJSON(data []byte) error {

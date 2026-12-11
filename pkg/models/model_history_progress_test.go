@@ -84,7 +84,7 @@ func TestSetSceneWatchedDetachesVideosAndExcludesThemFromAutoMatch(t *testing.T)
 	if err := db.First(&scene, 1).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := scene.SetWatchLater(db, true); err != nil || !scene.Watchlist || scene.QueuePosition != 1 {
+	if _, err := scene.SetWatchLater(db, true); err != nil || !scene.Watchlist || scene.QueuePosition != 1 {
 		t.Fatalf("add scene to Watch Later: watchlist=%v position=%d err=%v", scene.Watchlist, scene.QueuePosition, err)
 	}
 	if err := SetSceneWatched(db, 1, true); err != nil {
