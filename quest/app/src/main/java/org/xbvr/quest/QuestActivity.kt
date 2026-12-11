@@ -231,12 +231,12 @@ class QuestActivity : AppSystemActivity() {
             }
             page.fold(
                 onSuccess = {
-                    val previous = location.previousPage()
+                    val previous = catalog.previousPage()
                     if (location.destination.view != null && it.scenes.isEmpty() && previous != null) {
                         catalog = previous
                         renderCatalog()
                     } else {
-                        catalog = location.copy(page = it)
+                        catalog = catalog.copy(page = it)
                         showCatalogPage()
                     }
                 },
@@ -273,6 +273,7 @@ class QuestActivity : AppSystemActivity() {
             search = if (location.destination == CatalogDestination.SCENES) {
                 LibraryPanel.SearchInput(searchDraft, { searchDraft = it }, ::submitSearch)
             } else null,
+            cardSize = LibraryPanel.CardSizeInput(location.cardSize) { size -> catalog = catalog.copy(cardSize = size) },
         )
         when {
             failure != null -> panel.browseState(failure, retry = ::renderCatalog)
