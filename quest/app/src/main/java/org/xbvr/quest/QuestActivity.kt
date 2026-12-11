@@ -73,6 +73,11 @@ class QuestActivity : AppSystemActivity() {
     private var collectionIndex = 0
     private var pageIndex = 0
     private var browseJob: Job? = null
+    private var detailsView: Any? = null
+    private val watchLaterPending = mutableSetOf<Long>()
+    private val watchLaterRetries = mutableMapOf<Long, Boolean>()
+    private val showingSceneCards: Boolean
+        get() = libraryView == LibraryView.CATALOG && detailsView == null && !legacyServer
     private var playbackClock: Job? = null
     private var player: ExoPlayer? = null
     private var activePlayback: Playback? = null
@@ -155,6 +160,7 @@ class QuestActivity : AppSystemActivity() {
     private fun showConnection() {
         browseJob?.cancel()
         libraryView = LibraryView.CONNECTION
+        detailsView = null
         libraryPanel?.connectionForm(
             savedAddress = preferences.getString("address", "").orEmpty(),
             connected = client != null,
@@ -192,6 +198,8 @@ class QuestActivity : AppSystemActivity() {
     private fun rememberConnection(next: XbvrClient) {
         preferences.edit().putString("address", next.endpoint.toString()).apply()
         client = next
+        watchLaterPending.clear()
+        watchLaterRetries.clear()
     }
 
     private fun openCatalog(destination: CatalogDestination) {
@@ -213,6 +221,7 @@ class QuestActivity : AppSystemActivity() {
 
     private fun renderCatalog() {
         browseJob?.cancel()
+        detailsView = null
         libraryView = LibraryView.CATALOG
         val api = client ?: return
         showCatalogPage()
@@ -282,11 +291,15 @@ class QuestActivity : AppSystemActivity() {
             )
             else -> {
                 val artwork = page.scenes.mapIndexed { index, scene ->
-                    panel.sceneCard(index, scene) {
+                    val watchLater = if (scene.watchLater != null) {
+                        { toggleCardWatchLater(scene.id) }
+                    } else null
+                    panel.sceneCard(index, scene, watchLater) {
                         rememberCatalogScroll()
                         openScene(scene.id)
                     } to scene.thumbnail
                 }
+                showCardWatchLaterStates(panel)
                 browseJob = scope.launch {
                     for ((image, thumbnail) in artwork) loadArtwork(image, thumbnail)
                 }
@@ -331,6 +344,7 @@ class QuestActivity : AppSystemActivity() {
 
     private fun renderExportedCatalog() {
         browseJob?.cancel()
+        detailsView = null
         libraryView = LibraryView.CATALOG
         val api = client ?: return
         val panel = libraryPanel ?: return
@@ -371,6 +385,7 @@ class QuestActivity : AppSystemActivity() {
     private fun openDetails(id: Long? = null, request: () -> Scene) {
         browseJob?.cancel()
         val panel = libraryPanel ?: return
+        detailsView = Any()
         panel.detailsState("Loading scene…", back = ::returnToCatalog)
         browseJob = scope.launch {
             val scene = fetch(request).getOrElse { error ->
@@ -388,7 +403,7 @@ class QuestActivity : AppSystemActivity() {
         watchLaterError: Pair<String, () -> Unit>? = null,
     ) {
         val toggle = if (id != null && scene.watchLater != null) {
-            { updateWatchLater(id, !scene.watchLater) }
+            { updateDetailsWatchLater(id, !scene.watchLater) }
         } else null
         val artwork = panel.details(
             scene, back = ::returnToCatalog, watchLaterAction = toggle, watchLaterError = watchLaterError,
@@ -398,21 +413,62 @@ class QuestActivity : AppSystemActivity() {
         loadArtwork(artwork, scene.thumbnail)
     }
 
-    private fun updateWatchLater(id: Long, saved: Boolean) {
+    private fun toggleCardWatchLater(id: Long) {
+        val saved = catalog.page?.scenes?.find { it.id == id }?.watchLater ?: return
+        requestWatchLater(id, watchLaterRetries[id] ?: !saved)
+    }
+
+    private fun showCardWatchLaterStates(panel: LibraryPanel) {
+        val cards = catalog.page?.scenes.orEmpty()
+        for (card in cards) {
+            panel.watchLaterState(card, card.id in watchLaterPending, card.id in watchLaterRetries)
+        }
+        val hasRetry = cards.any { it.id in watchLaterRetries }
+        panel.message(if (hasRetry) "Could not update Watch Later. Select the bookmark to retry." else "", error = hasRetry)
+    }
+
+    private fun requestWatchLater(id: Long, saved: Boolean, complete: (WatchLaterUpdate) -> Unit = {}) {
         val api = client ?: return
+        if (!watchLaterPending.add(id)) return
+        watchLaterRetries.remove(id)
+        if (showingSceneCards) libraryPanel?.let(::showCardWatchLaterStates)
+        // The user can keep browsing while the write and its authoritative read finish.
+        scope.launch {
+            val result = fetch { api.updateWatchLater(id, saved) }.getOrElse { WatchLaterUpdate(null, it) }
+            if (client !== api) return@launch
+            watchLaterPending.remove(id)
+            val confirmed = result.scene?.watchLater
+            if (confirmed != saved) watchLaterRetries[id] = saved
+
+            val previousPage = catalog.page
+            catalog = catalog.reconcileWatchLater(id, confirmed)
+            if (showingSceneCards) {
+                if (confirmed != null && catalog.page == null) {
+                    if (previousPage != null) rememberCatalogScroll()
+                    renderCatalog()
+                } else {
+                    libraryPanel?.let(::showCardWatchLaterStates)
+                }
+            }
+            complete(result)
+        }
+    }
+
+    private fun updateDetailsWatchLater(id: Long, saved: Boolean) {
         val panel = libraryPanel ?: return
+        val details = detailsView ?: return
+        if (id in watchLaterPending) return
         browseJob?.cancel()
         panel.detailsState("Updating Watch Later…", back = ::returnToCatalog)
-        browseJob = scope.launch {
-            val result = fetch { api.updateWatchLater(id, saved) }.getOrElse { WatchLaterUpdate(null, it) }
-            val retry = { updateWatchLater(id, saved) }
+        requestWatchLater(id, saved) { result ->
+            if (detailsView !== details) return@requestWatchLater
+            val retry = { updateDetailsWatchLater(id, saved) }
             val scene = result.scene
-            val failure = result.failure
-            if (scene == null) {
+            if (scene?.watchLater == null) {
                 panel.detailsState("Could not confirm the Watch Later state.", back = ::returnToCatalog, retry = retry)
             } else {
-                val error = failure?.let { "Could not update Watch Later. ${errorMessage(it)}" to retry }
-                showDetails(panel, scene, id, watchLaterError = error)
+                val error = result.failure?.let { "Could not update Watch Later. ${errorMessage(it)}" to retry }
+                browseJob = scope.launch { showDetails(panel, scene, id, watchLaterError = error) }
             }
         }
     }

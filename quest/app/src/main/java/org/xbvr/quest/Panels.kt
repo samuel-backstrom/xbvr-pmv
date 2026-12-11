@@ -21,6 +21,7 @@ import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
+import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -36,6 +37,8 @@ private val border = Color.rgb(55, 74, 90)
 private val textColor = Color.rgb(242, 247, 251)
 private val secondary = Color.rgb(173, 192, 207)
 private val accent = Color.rgb(114, 230, 195)
+private val savedBookmark = Color.rgb(247, 197, 117)
+private val savedBookmarkSurface = Color.rgb(66, 47, 29)
 private val errorColor = Color.rgb(255, 179, 170)
 
 internal fun playbackTime(ms: Long): String {
@@ -317,7 +320,7 @@ internal class LibraryPanel(root: FrameLayout) {
         }
     }
 
-    fun sceneCard(index: Int, scene: CatalogScene, open: () -> Unit): ImageView? {
+    fun sceneCard(index: Int, scene: CatalogScene, watchLater: (() -> Unit)?, open: () -> Unit): ImageView? {
         val slot = body.findViewWithTag<FrameLayout>("card-$index") ?: return null
         val card = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
@@ -394,7 +397,42 @@ internal class LibraryPanel(root: FrameLayout) {
         card.addView(metadata)
         slot.removeAllViews()
         slot.addView(card, FrameLayout.LayoutParams(-1, -2))
+        if (watchLater != null) {
+            val bookmark = ImageButton(context).apply {
+                tag = "watch-later-${scene.id}"
+                scaleType = ImageView.ScaleType.CENTER
+                stateListAnimator = null
+                isFocusable = true
+                setOnClickListener { watchLater() }
+            }
+            slot.addView(bookmark, FrameLayout.LayoutParams(context.dp(48), context.dp(48), Gravity.TOP or Gravity.END).apply {
+                topMargin = context.dp(8)
+                marginEnd = context.dp(8)
+            })
+        }
         return image
+    }
+
+    fun watchLaterState(scene: CatalogScene, pending: Boolean, retry: Boolean) {
+        val bookmark = body.findViewWithTag<ImageButton>("watch-later-${scene.id}") ?: return
+        val saved = scene.watchLater == true
+        val label = when {
+            pending -> "Updating Watch Later"
+            retry && saved -> "Retry removing from Watch Later"
+            retry -> "Retry adding to Watch Later"
+            saved -> "Remove from Watch Later"
+            else -> "Add to Watch Later"
+        }
+        bookmark.setImageResource(if (saved) R.drawable.ic_bookmark_saved else R.drawable.ic_bookmark)
+        bookmark.imageTintList = ColorStateList.valueOf(if (saved) savedBookmark else textColor)
+        bookmark.background = RippleDrawable(
+            ColorStateList.valueOf(0x33FFFFFF),
+            interactiveBackground(context, if (saved) savedBookmarkSurface else canvasColor, 10), null,
+        )
+        bookmark.contentDescription = "$label, ${scene.title}"
+        bookmark.tooltipText = label
+        bookmark.isEnabled = !pending
+        bookmark.alpha = if (pending) 0.6f else 1f
     }
 
     private fun sceneBadge(value: String, color: Int) = context.label(value, 13f, color, bold = true).apply {
