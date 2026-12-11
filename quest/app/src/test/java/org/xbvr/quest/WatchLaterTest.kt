@@ -25,8 +25,13 @@ class WatchLaterTest {
         server.enqueue(MockResponse().setBody("""{"access":1,"scenes":[]}"""))
 
         val client = XbvrClient(server.url("/xbvr/").toString(), "", "")
-        val initial = CatalogLocation(query = "Metadata", offset = 6, previousOffsets = listOf(0), scrollY = 100)
-            .let { it.copy(page = client.catalog(offset = it.offset, query = it.query)) }
+        val initial = CatalogLocation(
+            criteria = CatalogCriteria("Metadata", CatalogSort.TITLE),
+            offset = 6,
+            previousOffsets = listOf(0),
+            scrollY = 100,
+        )
+            .let { it.copy(page = client.catalog(offset = it.offset, query = it.query, sort = it.criteria.sort)) }
         val card = initial.page!!.scenes.single()
         assertFalse(card.localVideoAvailable)
         assertEquals(false, card.watchLater)
@@ -40,6 +45,7 @@ class WatchLaterTest {
         assertNull(added.failure)
         val grid = initial.reconcileWatchLater(card.id, added.scene?.watchLater)
         assertEquals("Metadata", grid.query)
+        assertEquals(CatalogSort.TITLE, grid.criteria.sort)
         assertEquals(2, grid.pageNumber)
         assertEquals(100, grid.scrollY)
         assertEquals(12, grid.nextPage()?.offset)
@@ -55,7 +61,7 @@ class WatchLaterTest {
         val restored = refreshedQueue.open(CatalogDestination.SCENES)
         assertEquals(initial, restored)
 
-        assertEquals("/xbvr/heresphere/quest/catalog?offset=6&limit=6&q=Metadata", server.takeRequest().path)
+        assertEquals("/xbvr/heresphere/quest/catalog?offset=6&limit=6&q=Metadata&sort=title", server.takeRequest().path)
         for (saved in listOf(true, true, false)) {
             if (!saved) assertTrue(server.takeRequest().path!!.endsWith("view=watch-later"))
             val update = server.takeRequest()

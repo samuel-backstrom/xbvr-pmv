@@ -122,6 +122,11 @@ func (i questLibraryResource) catalog(req *restful.Request, resp *restful.Respon
 	}
 	defer db.Close()
 	view := req.QueryParameter("view")
+	order := questCatalogSortOrder(db, req.QueryParameter("sort"))
+	if order == "" {
+		resp.WriteErrorString(http.StatusBadRequest, "Invalid catalog sort.")
+		return
+	}
 	hidden := view != "in-progress" && req.QueryParameter("hidden") == "true"
 	query := db.Where("is_hidden = ?", hidden)
 	if term := strings.TrimSpace(req.QueryParameter("q")); term != "" {
@@ -134,7 +139,7 @@ func (i questLibraryResource) catalog(req *restful.Request, resp *restful.Respon
 	case "watch-later":
 		query = query.Where("watchlist = ?", true).Order(models.WatchLaterQueueOrder)
 	default:
-		query = query.Order("release_date DESC")
+		query = query.Order(order)
 	}
 
 	var scenes []models.Scene
@@ -186,6 +191,24 @@ func (i questLibraryResource) catalog(req *restful.Request, resp *restful.Respon
 		})
 	}
 	resp.WriteEntity(page)
+}
+
+func questCatalogSortOrder(db *gorm.DB, sort string) string {
+	switch sort {
+	case "", "release":
+		return "release_date DESC"
+	case "added":
+		return "added_date DESC"
+	case "title":
+		if db.Dialect().GetName() == "sqlite3" {
+			return "title COLLATE NOCASE ASC"
+		}
+		return "title ASC"
+	case "duration":
+		return "duration DESC"
+	default:
+		return ""
+	}
 }
 
 func questLocalVideoFiles(db *gorm.DB) *gorm.DB {
