@@ -64,6 +64,7 @@ internal class XbvrClient(server: String, private val username: String, private 
         hidden: Boolean = false,
         query: String = "",
         view: String? = null,
+        sort: CatalogSort = CatalogSort.RELEASE,
     ): CatalogPage {
         require(offset >= 0 && limit in 1..100)
         val parameters = buildString {
@@ -71,6 +72,7 @@ internal class XbvrClient(server: String, private val username: String, private 
             if (hidden) append("&hidden=true")
             if (query.isNotBlank()) append("&q=${URLEncoder.encode(query, Charsets.UTF_8.name())}")
             if (view != null) append("&view=${URLEncoder.encode(view, Charsets.UTF_8.name())}")
+            sort.parameter?.let { append("&sort=$it") }
         }
         val data = request(endpoint.resolve("quest/catalog?$parameters"))
         val scenes = data.getJSONArray("scenes").objects().map { scene ->

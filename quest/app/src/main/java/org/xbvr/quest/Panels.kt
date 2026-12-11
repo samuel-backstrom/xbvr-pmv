@@ -23,6 +23,7 @@ import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.PopupMenu
 import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.TextView
@@ -184,7 +185,8 @@ internal class LibraryPanel(root: FrameLayout) {
     }
 
     data class CatalogAction(val label: String, val selected: Boolean = false, val open: () -> Unit)
-    data class SearchInput(val text: String, val edit: (String) -> Unit, val submit: () -> Unit)
+    data class SearchInput(val text: String, val edit: (String) -> Unit, val submit: (String) -> Unit)
+    data class SortInput(val selected: CatalogSort, val select: (CatalogSort) -> Unit)
 
     fun catalogPage(
         destinations: List<CatalogAction>,
@@ -196,6 +198,7 @@ internal class LibraryPanel(root: FrameLayout) {
         next: (() -> Unit)?,
         search: SearchInput? = null,
         columns: Int = 3,
+        sort: SortInput? = null,
     ) {
         clear()
         for (destination in destinations + actions) {
@@ -203,14 +206,18 @@ internal class LibraryPanel(root: FrameLayout) {
             if (destination.selected) button.contentDescription = "${destination.label}, current view"
             toolbar.addSpaced(button, horizontal = true)
         }
-        search?.let(::searchField)
+        if (search != null || sort != null) {
+            val controls = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
+            search?.let { controls.searchField(it) }
+            sort?.let { controls.sortMenu(it) }
+            body.addSpaced(controls)
+        }
         if (sceneCount > 0) sceneGrid(sceneCount, columns, scrollY)
         pageControls("Page $pageNumber", previous, next)
     }
 
-    private fun searchField(search: SearchInput) {
-        val row = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
-        val input = field("Search the library", "Title, performer, or studio", InputType.TYPE_TEXT_VARIATION_NORMAL)
+    private fun LinearLayout.searchField(search: SearchInput) {
+        val input = field("Search scenes by title, performer, or studio", "Title, performer, or studio", InputType.TYPE_TEXT_VARIATION_NORMAL)
         input.setText(search.text)
         input.setSelection(input.length())
         input.imeOptions = EditorInfo.IME_ACTION_SEARCH
@@ -219,21 +226,39 @@ internal class LibraryPanel(root: FrameLayout) {
             override fun onTextChanged(text: CharSequence, start: Int, before: Int, count: Int) = search.edit(text.toString())
             override fun afterTextChanged(text: Editable) = Unit
         })
-        val submit = {
+        fun submit(text: String) {
             context.getSystemService(InputMethodManager::class.java)?.hideSoftInputFromWindow(input.windowToken, 0)
-            search.submit()
+            search.submit(text)
         }
         input.setOnEditorActionListener { _, action, event ->
             val enter = event?.keyCode == KeyEvent.KEYCODE_ENTER || event?.keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER
             val handled = action == EditorInfo.IME_ACTION_SEARCH || enter
-            if (handled && (event == null || event.action == KeyEvent.ACTION_UP)) submit()
+            if (handled && (event == null || event.action == KeyEvent.ACTION_UP)) submit(input.text.toString())
             handled
         }
-        row.addView(input, LinearLayout.LayoutParams(0, context.dp(48), 1f).apply {
-            marginEnd = context.dp(10)
+        addView(input, LinearLayout.LayoutParams(0, context.dp(48), 1f).apply {
+            marginEnd = context.dp(8)
         })
-        row.addView(context.button("Search", primary = true, action = submit), LinearLayout.LayoutParams(-2, context.dp(48)))
-        body.addSpaced(row)
+        addSpaced(context.button("Search", primary = true) { submit(input.text.toString()) }, horizontal = true)
+        addSpaced(context.button("Clear search") { submit("") }, horizontal = true)
+    }
+
+    private fun LinearLayout.sortMenu(sort: SortInput) {
+        val anchor = context.button("Sort: ${sort.selected.label} ▾") {}
+        anchor.contentDescription = "Sort scenes, ${sort.selected.label}"
+        anchor.setOnClickListener {
+            val menu = PopupMenu(context, anchor, Gravity.END)
+            for ((index, option) in CatalogSort.entries.withIndex()) {
+                menu.menu.add(0, index, index, option.label).isChecked = option == sort.selected
+            }
+            menu.menu.setGroupCheckable(0, true, true)
+            menu.setOnMenuItemClickListener { item ->
+                sort.select(CatalogSort.entries[item.itemId])
+                true
+            }
+            menu.show()
+        }
+        addSpaced(anchor, horizontal = true)
     }
 
     fun browseState(text: String, retry: (() -> Unit)? = null) {
@@ -327,6 +352,7 @@ internal class LibraryPanel(root: FrameLayout) {
             )
             clipToOutline = true
             isFocusable = true
+            tag = "scene-${scene.id}"
             setOnClickListener { open() }
         }
         val artwork = SceneArtwork(context)
@@ -395,6 +421,13 @@ internal class LibraryPanel(root: FrameLayout) {
         slot.removeAllViews()
         slot.addView(card, FrameLayout.LayoutParams(-1, -2))
         return image
+    }
+
+    fun focusScene(id: Long) {
+        val card = body.findViewWithTag<View>("scene-$id") ?: return
+        card.post {
+            if (card.isAttachedToWindow) card.requestFocusFromTouch()
+        }
     }
 
     private fun sceneBadge(value: String, color: Int) = context.label(value, 13f, color, bold = true).apply {

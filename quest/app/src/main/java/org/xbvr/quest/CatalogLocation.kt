@@ -7,16 +7,30 @@ internal enum class CatalogDestination(val title: String, val emptyMessage: Stri
     HIDDEN("Hidden", "There are no hidden scenes."),
 }
 
+internal enum class CatalogSort(val label: String, val parameter: String? = null) {
+    RELEASE("Newest release"),
+    ADDED("Recently added", "added"),
+    TITLE("Title A–Z", "title"),
+    DURATION("Duration", "duration"),
+}
+
+internal data class CatalogCriteria(
+    val query: String = "",
+    val sort: CatalogSort = CatalogSort.RELEASE,
+)
+
 internal data class CatalogLocation(
     val destination: CatalogDestination = CatalogDestination.SCENES,
     val offset: Int = 0,
     val previousOffsets: List<Int> = emptyList(),
     val page: CatalogPage? = null,
     val ordinaryCatalog: CatalogLocation? = null,
-    val query: String = "",
+    val criteria: CatalogCriteria = CatalogCriteria(),
     val scrollY: Int = 0,
+    val focusedSceneId: Long? = null,
 ) {
     val pageNumber: Int get() = previousOffsets.size + 1
+    val query: String get() = criteria.query
 
     fun open(target: CatalogDestination): CatalogLocation {
         if (target == destination) return this
@@ -24,14 +38,18 @@ internal data class CatalogLocation(
         return if (target == CatalogDestination.SCENES) ordinary else CatalogLocation(target, ordinaryCatalog = ordinary)
     }
 
-    fun withQuery(text: String): CatalogLocation =
-        copy(offset = 0, previousOffsets = emptyList(), page = null, query = text.trim(), scrollY = 0)
+    fun withQuery(text: String): CatalogLocation = withCriteria(criteria.copy(query = text.trim()))
+
+    fun withSort(sort: CatalogSort): CatalogLocation = withCriteria(criteria.copy(sort = sort))
+
+    fun withCriteria(criteria: CatalogCriteria): CatalogLocation =
+        copy(offset = 0, previousOffsets = emptyList(), page = null, criteria = criteria, scrollY = 0, focusedSceneId = null)
 
     fun previousPage(): CatalogLocation? = previousOffsets.lastOrNull()?.let { previous ->
-        copy(offset = previous, previousOffsets = previousOffsets.dropLast(1), page = null, scrollY = 0)
+        copy(offset = previous, previousOffsets = previousOffsets.dropLast(1), page = null, scrollY = 0, focusedSceneId = null)
     }
 
     fun nextPage(): CatalogLocation? = page?.nextOffset?.let { next ->
-        copy(offset = next, previousOffsets = previousOffsets + offset, page = null, scrollY = 0)
+        copy(offset = next, previousOffsets = previousOffsets + offset, page = null, scrollY = 0, focusedSceneId = null)
     }
 }

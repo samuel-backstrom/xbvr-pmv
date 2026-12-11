@@ -205,9 +205,15 @@ class QuestActivity : AppSystemActivity() {
         catalog = catalog.copy(scrollY = libraryPanel?.catalogScrollY ?: catalog.scrollY)
     }
 
-    private fun submitSearch() {
-        catalog = catalog.withQuery(searchDraft)
+    private fun submitSearch(query: String) {
+        catalog = catalog.withQuery(query)
         searchDraft = catalog.query
+        renderCatalog()
+    }
+
+    private fun selectCatalogSort(sort: CatalogSort) {
+        if (catalog.criteria.sort == sort) return
+        catalog = catalog.withSort(sort)
         renderCatalog()
     }
 
@@ -227,6 +233,7 @@ class QuestActivity : AppSystemActivity() {
                     hidden = location.destination == CatalogDestination.HIDDEN,
                     query = location.query,
                     view = location.destination.view,
+                    sort = location.criteria.sort,
                 )
             }
             page.fold(
@@ -273,6 +280,9 @@ class QuestActivity : AppSystemActivity() {
             search = if (location.destination == CatalogDestination.SCENES) {
                 LibraryPanel.SearchInput(searchDraft, { searchDraft = it }, ::submitSearch)
             } else null,
+            sort = if (location.destination == CatalogDestination.SCENES) {
+                LibraryPanel.SortInput(location.criteria.sort, ::selectCatalogSort)
+            } else null,
         )
         when {
             failure != null -> panel.browseState(failure, retry = ::renderCatalog)
@@ -284,9 +294,11 @@ class QuestActivity : AppSystemActivity() {
                 val artwork = page.scenes.mapIndexed { index, scene ->
                     panel.sceneCard(index, scene) {
                         rememberCatalogScroll()
+                        catalog = catalog.copy(focusedSceneId = scene.id)
                         openScene(scene.id)
                     } to scene.thumbnail
                 }
+                location.focusedSceneId?.let(panel::focusScene)
                 browseJob = scope.launch {
                     for ((image, thumbnail) in artwork) loadArtwork(image, thumbnail)
                 }
