@@ -25,7 +25,6 @@ internal enum class SceneCardSize(val shorthand: String, val label: String, val 
     LARGE("L", "Large cards", 2),
 }
 
-
 internal data class CatalogLocation(
     val destination: CatalogDestination = CatalogDestination.SCENES,
     val offset: Int = 0,

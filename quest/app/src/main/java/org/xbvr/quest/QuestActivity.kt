@@ -284,8 +284,12 @@ class QuestActivity : AppSystemActivity() {
             pageNumber = location.pageNumber,
             sceneCount = page?.scenes?.size ?: 0,
             scrollY = location.scrollY,
-            previous = location.previousPage()?.let { previous -> { goToCatalogPage(previous) } },
-            next = location.nextPage()?.let { next -> { goToCatalogPage(next) } },
+            previous = if (location.previousPage() != null) {
+                { catalog.previousPage()?.let(::goToCatalogPage) }
+            } else null,
+            next = if (location.nextPage() != null) {
+                { catalog.nextPage()?.let(::goToCatalogPage) }
+            } else null,
             search = if (location.destination == CatalogDestination.SCENES) {
                 LibraryPanel.SearchInput(searchDraft, { searchDraft = it }, ::submitSearch)
             } else null,
