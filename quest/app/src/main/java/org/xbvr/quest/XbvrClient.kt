@@ -65,6 +65,7 @@ internal class XbvrClient(server: String, private val username: String, private 
         query: String = "",
         view: String? = null,
         sort: CatalogSort = CatalogSort.RELEASE,
+        filters: CatalogFilters = CatalogFilters(),
     ): CatalogPage {
         require(offset >= 0 && limit in 1..100)
         val parameters = buildString {
@@ -73,6 +74,12 @@ internal class XbvrClient(server: String, private val username: String, private 
             if (query.isNotBlank()) append("&q=${URLEncoder.encode(query, Charsets.UTF_8.name())}")
             if (view != null) append("&view=${URLEncoder.encode(view, Charsets.UTF_8.name())}")
             sort.parameter?.let { append("&sort=$it") }
+            filters.availability?.let { append("&availability=${it.parameter}") }
+            filters.watched?.let { append("&watched=$it") }
+            filters.inProgress?.let { append("&inProgress=$it") }
+            filters.watchLater?.let { append("&watchLater=$it") }
+            filters.studios.forEach { append("&studio=${URLEncoder.encode(it, Charsets.UTF_8.name())}") }
+            filters.tags.forEach { append("&tag=${URLEncoder.encode(it, Charsets.UTF_8.name())}") }
         }
         val data = request(endpoint.resolve("quest/catalog?$parameters"))
         val scenes = data.getJSONArray("scenes").objects().map { scene ->
@@ -93,6 +100,15 @@ internal class XbvrClient(server: String, private val username: String, private 
         val nextOffset = if (data.isNull("nextOffset")) null else data.getInt("nextOffset")
         if (nextOffset != null && nextOffset <= offset) throw IOException("XBVR returned an invalid catalog page.")
         return CatalogPage(scenes, nextOffset)
+    }
+
+    fun catalogFilterChoices(): CatalogFilterChoices {
+        val data = request(endpoint.resolve("quest/catalog/filters"))
+        fun names(key: String): List<String> {
+            val values = data.getJSONArray(key)
+            return List(values.length()) { values.getString(it) }
+        }
+        return CatalogFilterChoices(names("studios"), names("tags"))
     }
 
     fun scene(id: Long): Scene {

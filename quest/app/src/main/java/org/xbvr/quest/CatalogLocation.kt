@@ -17,6 +17,7 @@ internal enum class CatalogSort(val label: String, val parameter: String? = null
 internal data class CatalogCriteria(
     val query: String = "",
     val sort: CatalogSort = CatalogSort.RELEASE,
+    val filters: CatalogFilters = CatalogFilters(),
 )
 
 internal enum class SceneCardSize(val shorthand: String, val label: String, val columns: Int) {
@@ -53,6 +54,8 @@ internal data class CatalogLocation(
 
     fun withSort(sort: CatalogSort): CatalogLocation = withCriteria(criteria.copy(sort = sort))
 
+    fun withFilters(filters: CatalogFilters): CatalogLocation = withCriteria(criteria.copy(filters = filters))
+
     fun withCriteria(criteria: CatalogCriteria): CatalogLocation =
         copy(offset = 0, previousOffsets = emptyList(), page = null, criteria = criteria, scrollY = 0, focusedSceneId = null)
 
@@ -60,8 +63,9 @@ internal data class CatalogLocation(
         if (saved == null) return this
         val updatedPage = page?.let { current ->
             val card = current.scenes.find { it.id == id }
-            if (destination == CatalogDestination.WATCH_LATER && card?.watchLater != saved) {
-                // Refetch the shelf to let XBVR fill gaps and return a fresh pagination cursor.
+            val watchLaterFilter = if (destination == CatalogDestination.WATCH_LATER) true else criteria.filters.watchLater
+            if (watchLaterFilter != null && card?.watchLater != saved) {
+                // Refetch the page so XBVR can fill gaps and update the next offset.
                 null
             } else {
                 current.copy(scenes = current.scenes.map { if (it.id == id) it.copy(watchLater = saved) else it })

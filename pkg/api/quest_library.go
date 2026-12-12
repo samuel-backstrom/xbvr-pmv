@@ -73,6 +73,7 @@ type questSource struct {
 
 func (i questLibraryResource) routes(ws *restful.WebService) {
 	ws.Route(ws.POST("/quest/catalog").Filter(questPlayerAuth).To(i.catalog).Writes(questCatalogPage{}))
+	ws.Route(ws.POST("/quest/catalog/filters").Filter(questPlayerAuth).To(i.catalogFilterChoices).Writes(questCatalogFilterChoices{}))
 	ws.Route(ws.POST("/quest/scenes/{id}").Filter(questPlayerAuth).To(i.scene).Writes(questSceneDetails{}))
 	ws.Route(ws.POST("/quest/scenes/{id}/watch-later").Filter(questPlayerAuth).To(i.watchLater).Writes(questWatchLaterResponse{}))
 }
@@ -115,6 +116,12 @@ func (i questLibraryResource) catalog(req *restful.Request, resp *restful.Respon
 		return
 	}
 
+	filters, err := parseQuestCatalogFilters(req)
+	if err != nil {
+		resp.WriteErrorString(http.StatusBadRequest, err.Error())
+		return
+	}
+
 	db, err := i.openDB()
 	if err != nil {
 		writeQuestLibraryError(resp, err)
@@ -128,7 +135,7 @@ func (i questLibraryResource) catalog(req *restful.Request, resp *restful.Respon
 		return
 	}
 	hidden := view != "in-progress" && req.QueryParameter("hidden") == "true"
-	query := db.Where("is_hidden = ?", hidden)
+	query := filters.apply(db.Model(&models.Scene{}).Where("is_hidden = ?", hidden))
 	if term := strings.TrimSpace(req.QueryParameter("q")); term != "" {
 		query = query.Scopes(questSceneSearch(term))
 	}
@@ -142,9 +149,9 @@ func (i questLibraryResource) catalog(req *restful.Request, resp *restful.Respon
 		query = query.Order(order)
 	}
 
-	var scenes []models.Scene
-	if err := query.Select("id, title, cover_url, duration, studio, site, release_date, watchlist, is_watched, is_hidden").
-		Order("id ASC").Limit(limit + 1).Offset(offset).Find(&scenes).Error; err != nil {
+	query = query.Select("id, title, cover_url, duration, studio, site, release_date, watchlist, is_watched, is_hidden").Order("id ASC")
+	scenes, err := questCatalogResults(db, query, filters.availability, offset, limit+1)
+	if err != nil {
 		writeQuestLibraryError(resp, err)
 		return
 	}
@@ -160,14 +167,14 @@ func (i questLibraryResource) catalog(req *restful.Request, resp *restful.Respon
 		return
 	}
 
-	ids := make([]uint, 0, len(scenes))
-	for _, scene := range scenes {
-		ids = append(ids, scene.ID)
-	}
-	withLocalVideo, err := questLocalVideoSceneIDs(questLocalVideoFiles(db).Where("scene_id IN (?)", ids))
-	if err != nil {
-		writeQuestLibraryError(resp, err)
-		return
+	ids := questSceneIDs(scenes)
+	var withLocalVideo map[uint]bool
+	if filters.availability == "" {
+		withLocalVideo, err = questLocalVideoSceneIDs(questLocalVideoFiles(db).Where("scene_id IN (?)", ids))
+		if err != nil {
+			writeQuestLibraryError(resp, err)
+			return
+		}
 	}
 	var inProgressIDs []uint
 	if err := models.FilterScenesInProgress(db.Model(&models.Scene{}).Where("id IN (?)", ids), true).
@@ -186,7 +193,7 @@ func (i questLibraryResource) catalog(req *restful.Request, resp *restful.Respon
 			summary.Studio = scene.Site
 		}
 		page.Scenes = append(page.Scenes, questCatalogScene{
-			questSceneSummary: summary, LocalVideoAvailable: withLocalVideo[scene.ID],
+			questSceneSummary: summary, LocalVideoAvailable: filters.availability == "local" || withLocalVideo[scene.ID],
 			Watched: scene.IsWatched, InProgress: inProgress[scene.ID], Hidden: scene.IsHidden,
 		})
 	}

@@ -84,7 +84,7 @@ class QuestActivity : AppSystemActivity() {
     private var playbackError: String? = null
     private var resumeAfterFocus = false
 
-    private enum class LibraryView { CONNECTION, CATALOG }
+    private enum class LibraryView { CONNECTION, CATALOG, FILTERS }
 
     private data class Playback(
         val title: String, val stream: Stream, val format: VideoFormat, val bookmark: PlaybackBookmark?,
@@ -113,6 +113,7 @@ class QuestActivity : AppSystemActivity() {
             when (libraryView) {
                 LibraryView.CONNECTION -> showConnection()
                 LibraryView.CATALOG -> returnToCatalog()
+                LibraryView.FILTERS -> openCatalogFilters()
             }
         },
         uiPanel(R.id.controls_panel, 580f, 127f, 1.10f, 0.24f) { root ->
@@ -225,6 +226,28 @@ class QuestActivity : AppSystemActivity() {
         renderCatalog()
     }
 
+    private fun openCatalogFilters() {
+        val api = client ?: return
+        val panel = libraryPanel ?: return
+        rememberCatalogScroll()
+        browseJob?.cancel()
+        libraryView = LibraryView.FILTERS
+        panel.detailsState("Loading filter choices…", back = ::renderCatalog)
+        browseJob = scope.launch {
+            fetch { api.catalogFilterChoices() }.fold(
+                onSuccess = { panel.editFilters(catalog.criteria.filters, it, ::renderCatalog, ::selectCatalogFilters) },
+                onFailure = {
+                    panel.detailsState(errorMessage(it), back = ::renderCatalog, retry = ::openCatalogFilters)
+                },
+            )
+        }
+    }
+
+    private fun selectCatalogFilters(filters: CatalogFilters) {
+        if (catalog.criteria.filters != filters) catalog = catalog.withFilters(filters)
+        renderCatalog()
+    }
+
     private fun renderCatalog() {
         browseJob?.cancel()
         detailsView = null
@@ -243,12 +266,13 @@ class QuestActivity : AppSystemActivity() {
                     query = location.query,
                     view = location.destination.view,
                     sort = location.criteria.sort,
+                    filters = location.criteria.filters,
                 )
             }
             page.fold(
                 onSuccess = {
                     val previous = catalog.previousPage()
-                    if (location.destination.view != null && it.scenes.isEmpty() && previous != null) {
+                    if (it.scenes.isEmpty() && previous != null && (location.destination.view != null || location.criteria.filters.active)) {
                         catalog = previous
                         renderCatalog()
                     } else {
@@ -296,13 +320,20 @@ class QuestActivity : AppSystemActivity() {
             sort = if (location.destination == CatalogDestination.SCENES) {
                 LibraryPanel.SortInput(location.criteria.sort, ::selectCatalogSort)
             } else null,
+            filters = if (location.destination == CatalogDestination.SCENES) {
+                LibraryPanel.FilterInput(location.criteria.filters, ::openCatalogFilters) { selectCatalogFilters(CatalogFilters()) }
+            } else null,
             cardSize = LibraryPanel.CardSizeInput(location.cardSize) { size -> catalog = catalog.copy(cardSize = size) },
         )
         when {
             failure != null -> panel.browseState(failure, retry = ::renderCatalog)
             page == null -> panel.browseState(if (location.query.isBlank()) "Loading scenes…" else "Searching XBVR…")
             page.scenes.isEmpty() -> panel.browseState(
-                if (location.query.isBlank()) location.destination.emptyMessage else "No scenes match your search.",
+                when {
+                    location.criteria.filters.active -> "No scenes match your filters."
+                    location.query.isNotBlank() -> "No scenes match your search."
+                    else -> location.destination.emptyMessage
+                },
             )
             else -> {
                 val artwork = page.scenes.mapIndexed { index, scene ->
