@@ -420,7 +420,7 @@ class QuestActivity : AppSystemActivity() {
         watchLaterError: Pair<String, () -> Unit>? = null,
     ) {
         val toggle = if (id != null && scene.watchLater != null) {
-            { updateDetailsWatchLater(id, !scene.watchLater) }
+            { updateDetailsWatchLater(id, scene, !scene.watchLater) }
         } else null
         val artwork = panel.details(
             scene, back = ::returnToCatalog, watchLaterAction = toggle, watchLaterError = watchLaterError,
@@ -449,12 +449,12 @@ class QuestActivity : AppSystemActivity() {
         if (!watchLaterPending.add(id)) return
         watchLaterRetries.remove(id)
         if (showingSceneCards) libraryPanel?.let(::showCardWatchLaterStates)
-        // The user can keep browsing while the write and its authoritative read finish.
+        // The user can keep browsing while the update is confirmed.
         scope.launch {
             val result = fetch { api.updateWatchLater(id, saved) }.getOrElse { WatchLaterUpdate(null, it) }
             if (client !== api) return@launch
             watchLaterPending.remove(id)
-            val confirmed = result.scene?.watchLater
+            val confirmed = result.saved
             if (confirmed != saved) watchLaterRetries[id] = saved
 
             val previousPage = catalog.page
@@ -471,7 +471,7 @@ class QuestActivity : AppSystemActivity() {
         }
     }
 
-    private fun updateDetailsWatchLater(id: Long, saved: Boolean) {
+    private fun updateDetailsWatchLater(id: Long, scene: Scene, saved: Boolean) {
         val panel = libraryPanel ?: return
         val details = detailsView ?: return
         if (id in watchLaterPending) return
@@ -479,13 +479,21 @@ class QuestActivity : AppSystemActivity() {
         panel.detailsState("Updating Watch Later…", back = ::returnToCatalog)
         requestWatchLater(id, saved) { result ->
             if (detailsView !== details) return@requestWatchLater
-            val retry = { updateDetailsWatchLater(id, saved) }
-            val scene = result.scene
-            if (scene?.watchLater == null) {
-                panel.detailsState("Could not confirm the Watch Later state.", back = ::returnToCatalog, retry = retry)
+            val confirmed = result.saved
+            if (confirmed == null) {
+                panel.detailsState(
+                    "Could not confirm the Watch Later state.",
+                    back = ::returnToCatalog,
+                    retry = { updateDetailsWatchLater(id, scene, saved) },
+                )
             } else {
-                val error = result.failure?.let { "Could not update Watch Later. ${errorMessage(it)}" to retry }
-                browseJob = scope.launch { showDetails(panel, scene, id, watchLaterError = error) }
+                val updatedScene = scene.copy(watchLater = confirmed)
+                val error = if (confirmed != saved) {
+                    val message = listOfNotNull("Could not update Watch Later.", result.failure?.let(::errorMessage))
+                        .joinToString(" ")
+                    message to { updateDetailsWatchLater(id, updatedScene, saved) }
+                } else null
+                browseJob = scope.launch { showDetails(panel, updatedScene, id, watchLaterError = error) }
             }
         }
     }
