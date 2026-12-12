@@ -3,7 +3,7 @@ package org.xbvr.quest
 internal enum class CatalogDestination(val title: String, val emptyMessage: String, val view: String? = null) {
     SCENES("Scenes", "There are no scenes in this catalog."),
     CONTINUE_WATCHING("Continue Watching", "There are no unfinished scenes.", view = "in-progress"),
-    WATCH_LATER("Watch Later", "Save scenes to Watch Later from their details.", view = "watch-later"),
+    WATCH_LATER("Watch Later", "Save scenes to Watch Later using the bookmark on a scene card.", view = "watch-later"),
     HIDDEN("Hidden", "There are no hidden scenes."),
 }
 
@@ -56,6 +56,20 @@ internal data class CatalogLocation(
 
     fun withCriteria(criteria: CatalogCriteria): CatalogLocation =
         copy(offset = 0, previousOffsets = emptyList(), page = null, criteria = criteria, scrollY = 0, focusedSceneId = null)
+
+    fun reconcileWatchLater(id: Long, saved: Boolean?): CatalogLocation {
+        if (saved == null) return this
+        val updatedPage = page?.let { current ->
+            val card = current.scenes.find { it.id == id }
+            if (destination == CatalogDestination.WATCH_LATER && card?.watchLater != saved) {
+                // Refetch the shelf to let XBVR fill gaps and return a fresh pagination cursor.
+                null
+            } else {
+                current.copy(scenes = current.scenes.map { if (it.id == id) it.copy(watchLater = saved) else it })
+            }
+        }
+        return copy(page = updatedPage, ordinaryCatalog = ordinaryCatalog?.reconcileWatchLater(id, saved))
+    }
 
     fun previousPage(): CatalogLocation? = previousOffsets.lastOrNull()?.let { previous ->
         copy(offset = previous, previousOffsets = previousOffsets.dropLast(1), page = null, scrollY = 0, focusedSceneId = null)
