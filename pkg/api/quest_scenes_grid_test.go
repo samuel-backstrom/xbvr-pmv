@@ -40,6 +40,9 @@ func TestQuestScenesGridShowsMetadataAndMarksOnlyPresentLocalVideos(t *testing.T
 		(6, 'Hidden', '', 0, '', '2026-03-21', 0, 0, 1, 1)`).Error; err != nil {
 		t.Fatal(err)
 	}
+	if err := db.Exec(`UPDATE scenes SET site = 'Remote Site' WHERE id = 3`).Error; err != nil {
+		t.Fatal(err)
+	}
 	if err := db.Exec(`INSERT INTO volumes (id, type) VALUES (1, 'local'), (2, 'putio')`).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -99,6 +102,9 @@ func TestQuestScenesGridShowsMetadataAndMarksOnlyPresentLocalVideos(t *testing.T
 	}
 	if !ordinary[1].Watched {
 		t.Errorf("missing watched status: %+v", ordinary[1])
+	}
+	if ordinary[2].Studio != "" {
+		t.Errorf("scene without a studio shows %q as its studio", ordinary[2].Studio)
 	}
 	hidden := cards("?hidden=true")
 	if len(hidden) != 1 || hidden[0].Title != "Hidden" || !hidden[0].Hidden || !hidden[0].LocalVideoAvailable {

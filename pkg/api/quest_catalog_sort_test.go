@@ -31,7 +31,9 @@ func TestQuestCatalogSortsBeforePagingWithOrWithoutSearch(t *testing.T) {
 			(3, 'alpha', 'Moon Studios', '2026-03-01', '2026-04-01', 40, 0),
 			(4, 'Beta Moon', 'Other Studios', '2026-01-01', '2026-04-01', 45, 0),
 			(5, 'Arena Moon', 'Moon Studios', '2026-05-01', '2026-05-01', 50, 1),
-			(6, 'Book', 'Other Studios', '2026-04-01', '2026-05-01', 50, 0)`,
+			(6, 'Book', 'Other Studios', '2026-04-01', '2026-05-01', 50, 0),
+			(7, 'äther', 'Other Studios', '2026-04-01', '2026-05-01', 50, 1),
+			(8, 'Äther', 'Other Studios', '2026-04-01', '2026-05-01', 50, 1)`,
 		`INSERT INTO actors (id, name) VALUES (10, 'Moon Rivers')`,
 		`INSERT INTO scene_cast (scene_id, actor_id) VALUES (2, 10)`,
 	} {
@@ -54,6 +56,7 @@ func TestQuestCatalogSortsBeforePagingWithOrWithoutSearch(t *testing.T) {
 		{name: "newest release with search", parameters: "&sort=release&q=moon", ids: []uint{1, 3, 2, 4}},
 		{name: "recently added with search", parameters: "&sort=added&q=moon", ids: []uint{3, 4, 1, 2}},
 		{name: "title with search", parameters: "&sort=title&q=moon", ids: []uint{2, 3, 4, 1}},
+		{name: "title ties across accented case", parameters: "&sort=title&hidden=true", ids: []uint{5, 7, 8}},
 		{name: "longest duration with search", parameters: "&sort=duration&q=moon", ids: []uint{4, 2, 3, 1}},
 		{name: "longest duration without search", parameters: "&sort=duration", ids: []uint{6, 4, 2, 3, 1}},
 	} {

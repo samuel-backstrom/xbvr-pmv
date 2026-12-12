@@ -833,9 +833,12 @@ func QuerySceneSummaries(r RequestSceneList) []SceneSummary {
 	return summaries
 }
 
+// SceneInProgressCondition is the unfinished playback predicate, bound with InProgressWatchThresholdSeconds.
+const SceneInProgressCondition = "(scenes.is_watched = 0 AND EXISTS (SELECT 1 FROM histories WHERE histories.scene_id = scenes.id GROUP BY histories.scene_id HAVING SUM(histories.duration) >= ?))"
+
 // FilterScenesInProgress applies XBVR's unfinished playback rule to scene queries.
 func FilterScenesInProgress(db *gorm.DB, inProgress bool) *gorm.DB {
-	condition := "(scenes.is_watched = 0 AND EXISTS (SELECT 1 FROM histories WHERE histories.scene_id = scenes.id GROUP BY histories.scene_id HAVING SUM(histories.duration) >= ?))"
+	condition := SceneInProgressCondition
 	if !inProgress {
 		condition = "NOT " + condition
 	}

@@ -34,6 +34,24 @@ class ScenesGridTest {
     }
 
     @Test
+    fun playbackFromAShelfInvalidatesBothPagesAndKeepsTheBrowseLocation() {
+        val page = CatalogPage(listOf(CatalogScene(42, "Moon", null, 0)), nextOffset = 12)
+        val ordinary = CatalogLocation()
+            .withQuery("Moon").withSort(CatalogSort.TITLE)
+            .copy(offset = 6, previousOffsets = listOf(0), page = page, scrollY = 92, focusedSceneId = 42)
+        for (destination in listOf(CatalogDestination.CONTINUE_WATCHING, CatalogDestination.WATCH_LATER)) {
+            val shelf = ordinary.open(destination)
+                .copy(page = page, scrollY = 30, focusedSceneId = 42, cardSize = SceneCardSize.LARGE)
+            val refreshed = shelf.invalidateAfterPlayback()
+            assertEquals(shelf.copy(page = null, ordinaryCatalog = ordinary.copy(page = null)), refreshed)
+            assertEquals(
+                ordinary.copy(page = null, cardSize = SceneCardSize.LARGE),
+                refreshed.open(CatalogDestination.SCENES),
+            )
+        }
+    }
+
+    @Test
     fun loadsCardMetadataAndOpensDetailsForEitherFileState() = MockWebServer().use { server ->
         server.enqueue(MockResponse().setBody(
             """{"access":1,"scenes":[

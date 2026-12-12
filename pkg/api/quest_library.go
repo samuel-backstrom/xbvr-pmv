@@ -128,7 +128,7 @@ func (i questLibraryResource) catalog(req *restful.Request, resp *restful.Respon
 		return
 	}
 	hidden := view != "in-progress" && req.QueryParameter("hidden") == "true"
-	query := db.Where("is_hidden = ?", hidden)
+	query := db.Model(&models.Scene{}).Where("is_hidden = ?", hidden)
 	if term := strings.TrimSpace(req.QueryParameter("q")); term != "" {
 		query = query.Scopes(questSceneSearch(term))
 	}
@@ -142,9 +142,14 @@ func (i questLibraryResource) catalog(req *restful.Request, resp *restful.Respon
 		query = query.Order(order)
 	}
 
-	var scenes []models.Scene
-	if err := query.Select("id, title, cover_url, duration, studio, site, release_date, watchlist, is_watched, is_hidden").
-		Order("id ASC").Limit(limit + 1).Offset(offset).Find(&scenes).Error; err != nil {
+	var scenes []struct {
+		models.Scene
+		InProgress bool
+	}
+	const fields = "id, title, cover_url, duration, studio, release_date, watchlist, is_watched, is_hidden, " +
+		"CASE WHEN " + models.SceneInProgressCondition + " THEN 1 ELSE 0 END AS in_progress"
+	if err := query.Select(fields, models.InProgressWatchThresholdSeconds).
+		Order("id ASC").Limit(limit + 1).Offset(offset).Scan(&scenes).Error; err != nil {
 		writeQuestLibraryError(resp, err)
 		return
 	}
@@ -169,25 +174,11 @@ func (i questLibraryResource) catalog(req *restful.Request, resp *restful.Respon
 		writeQuestLibraryError(resp, err)
 		return
 	}
-	var inProgressIDs []uint
-	if err := models.FilterScenesInProgress(db.Model(&models.Scene{}).Where("id IN (?)", ids), true).
-		Pluck("id", &inProgressIDs).Error; err != nil {
-		writeQuestLibraryError(resp, err)
-		return
-	}
-	inProgress := make(map[uint]bool, len(inProgressIDs))
-	for _, id := range inProgressIDs {
-		inProgress[id] = true
-	}
 
 	for _, scene := range scenes {
-		summary := summarizeQuestScene(scene)
-		if strings.TrimSpace(summary.Studio) == "" {
-			summary.Studio = scene.Site
-		}
 		page.Scenes = append(page.Scenes, questCatalogScene{
-			questSceneSummary: summary, LocalVideoAvailable: withLocalVideo[scene.ID],
-			Watched: scene.IsWatched, InProgress: inProgress[scene.ID], Hidden: scene.IsHidden,
+			questSceneSummary: summarizeQuestScene(scene.Scene), LocalVideoAvailable: withLocalVideo[scene.ID],
+			Watched: scene.IsWatched, InProgress: scene.InProgress, Hidden: scene.IsHidden,
 		})
 	}
 	resp.WriteEntity(page)
@@ -201,7 +192,7 @@ func questCatalogSortOrder(db *gorm.DB, sort string) string {
 		return "added_date DESC"
 	case "title":
 		if db.Dialect().GetName() == "sqlite3" {
-			return "title COLLATE NOCASE ASC"
+			return "xbvr_lower(COALESCE(title, '')) ASC"
 		}
 		return "title ASC"
 	case "duration":

@@ -654,7 +654,12 @@ class QuestActivity : AppSystemActivity() {
         controlsEntity?.setComponent(Visible(false))
         libraryEntity?.setComponent(Transform(viewerForward().offset(0f, 1.65f)))
         libraryEntity?.setComponent(Visible(true))
-        if (legacyServer) returnToCatalog() else refreshCatalog()
+        if (legacyServer) {
+            returnToCatalog()
+        } else {
+            catalog = catalog.invalidateAfterPlayback()
+            renderCatalog()
+        }
     }
 
     override fun onRecenter(isUserInitiated: Boolean) {

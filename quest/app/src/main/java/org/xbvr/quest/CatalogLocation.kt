@@ -70,6 +70,9 @@ internal data class CatalogLocation(
         return copy(page = updatedPage, ordinaryCatalog = ordinaryCatalog?.reconcileWatchLater(id, saved))
     }
 
+    fun invalidateAfterPlayback(): CatalogLocation =
+        copy(page = null, ordinaryCatalog = ordinaryCatalog?.copy(page = null))
+
     fun previousPage(): CatalogLocation? = previousOffsets.lastOrNull()?.let { previous ->
         copy(offset = previous, previousOffsets = previousOffsets.dropLast(1), page = null, scrollY = 0, focusedSceneId = null)
     }
