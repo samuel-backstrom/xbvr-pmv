@@ -73,6 +73,8 @@ func questWatchLaterTestServer(t *testing.T) (*gorm.DB, http.Handler) {
 		}
 	}
 
+	migrateQuestCatalogFixture(t, db)
+
 	previous := config.Config.Interfaces.DeoVR
 	allowTagImports := config.Config.Interfaces.Heresphere.AllowWatchlistUpdates
 	t.Cleanup(func() {

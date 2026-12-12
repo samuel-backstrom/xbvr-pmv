@@ -29,27 +29,40 @@ type questLibraryResource struct {
 }
 
 type questSceneSummary struct {
-	ID        uint   `json:"id"`
-	Title     string `json:"title"`
-	Thumbnail string `json:"thumbnailImage,omitempty"`
-	Duration  int64  `json:"duration"`
+	ID           uint   `json:"id"`
+	Title        string `json:"title"`
+	Thumbnail    string `json:"thumbnailImage,omitempty"`
+	Duration     int64  `json:"duration"`
+	Studio       string `json:"studio,omitempty"`
+	DateReleased string `json:"dateReleased,omitempty"`
+	WatchLater   bool   `json:"watchLater"`
+}
+
+type questCatalogScene struct {
+	questSceneSummary
+	LocalVideoAvailable bool `json:"localVideoAvailable"`
+	Watched             bool `json:"watched"`
+	InProgress          bool `json:"inProgress"`
+	Hidden              bool `json:"hidden"`
+}
+
+type questCatalogRow struct {
+	models.Scene
+	InProgress bool
 }
 
 type questCatalogPage struct {
 	Access     int                 `json:"access"`
-	Scenes     []questSceneSummary `json:"scenes"`
+	Scenes     []questCatalogScene `json:"scenes"`
 	NextOffset *int                `json:"nextOffset,omitempty"`
 }
 
 type questSceneDetails struct {
 	questSceneSummary
-	Access       int          `json:"access"`
-	Description  string       `json:"description,omitempty"`
-	Studio       string       `json:"studio,omitempty"`
-	Performers   []string     `json:"performers,omitempty"`
-	DateReleased string       `json:"dateReleased,omitempty"`
-	WatchLater   bool         `json:"watchLater"`
-	Media        []questMedia `json:"media"`
+	Access      int          `json:"access"`
+	Description string       `json:"description,omitempty"`
+	Performers  []string     `json:"performers,omitempty"`
+	Media       []questMedia `json:"media"`
 }
 
 type questMedia struct {
@@ -65,6 +78,7 @@ type questSource struct {
 
 func (i questLibraryResource) routes(ws *restful.WebService) {
 	ws.Route(ws.POST("/quest/catalog").Filter(questPlayerAuth).To(i.catalog).Writes(questCatalogPage{}))
+	ws.Route(ws.POST("/quest/catalog/filters").Filter(questPlayerAuth).To(i.catalogFilterChoices).Writes(questCatalogFilterChoices{}))
 	ws.Route(ws.POST("/quest/scenes/{id}").Filter(questPlayerAuth).To(i.scene).Writes(questSceneDetails{}))
 	ws.Route(ws.POST("/quest/scenes/{id}/watch-later").Filter(questPlayerAuth).To(i.watchLater).Writes(questWatchLaterResponse{}))
 }
@@ -107,6 +121,12 @@ func (i questLibraryResource) catalog(req *restful.Request, resp *restful.Respon
 		return
 	}
 
+	filters, err := parseQuestCatalogFilters(req)
+	if err != nil {
+		resp.WriteErrorString(http.StatusBadRequest, err.Error())
+		return
+	}
+
 	db, err := i.openDB()
 	if err != nil {
 		writeQuestLibraryError(resp, err)
@@ -114,8 +134,13 @@ func (i questLibraryResource) catalog(req *restful.Request, resp *restful.Respon
 	}
 	defer db.Close()
 	view := req.QueryParameter("view")
+	order := questCatalogSortOrder(db, req.QueryParameter("sort"))
+	if order == "" {
+		resp.WriteErrorString(http.StatusBadRequest, "Invalid catalog sort.")
+		return
+	}
 	hidden := view != "in-progress" && req.QueryParameter("hidden") == "true"
-	query := db.Select("id, title, cover_url, duration").Where("is_hidden = ?", hidden)
+	query := filters.apply(db.Model(&models.Scene{}).Where("is_hidden = ?", hidden))
 	if term := strings.TrimSpace(req.QueryParameter("q")); term != "" {
 		query = query.Scopes(questSceneSearch(term))
 	}
@@ -126,25 +151,93 @@ func (i questLibraryResource) catalog(req *restful.Request, resp *restful.Respon
 	case "watch-later":
 		query = query.Where("watchlist = ?", true).Order(models.WatchLaterQueueOrder)
 	default:
-		query = query.Order("release_date DESC")
+		query = query.Order(order)
 	}
 
-	var scenes []models.Scene
-	if err := query.Order("id ASC").Limit(limit + 1).Offset(offset).Find(&scenes).Error; err != nil {
+	const fields = "id, title, cover_url, duration, " + questCatalogStudio + " AS studio, " +
+		"release_date, watchlist, is_watched, is_hidden, " +
+		"CASE WHEN " + models.SceneInProgressCondition + " THEN 1 ELSE 0 END AS in_progress"
+	query = query.Select(fields, models.InProgressWatchThresholdSeconds).Order("id ASC")
+	scenes, err := questCatalogResults(db, query, filters.availability, offset, limit+1)
+	if err != nil {
 		writeQuestLibraryError(resp, err)
 		return
 	}
 
-	page := questCatalogPage{Access: 1, Scenes: make([]questSceneSummary, 0, len(scenes))}
+	page := questCatalogPage{Access: 1, Scenes: make([]questCatalogScene, 0, len(scenes))}
 	if len(scenes) > limit {
 		nextOffset := offset + limit
 		page.NextOffset = &nextOffset
 		scenes = scenes[:limit]
 	}
+	if len(scenes) == 0 {
+		resp.WriteEntity(page)
+		return
+	}
+
+	ids := questSceneIDs(scenes)
+	var withLocalVideo map[uint]bool
+	if filters.availability == "" {
+		withLocalVideo, err = questLocalVideoSceneIDs(questLocalVideoFiles(db).Where("scene_id IN (?)", ids))
+		if err != nil {
+			writeQuestLibraryError(resp, err)
+			return
+		}
+	}
+
 	for _, scene := range scenes {
-		page.Scenes = append(page.Scenes, summarizeQuestScene(scene))
+		page.Scenes = append(page.Scenes, questCatalogScene{
+			questSceneSummary:   summarizeQuestScene(scene.Scene),
+			LocalVideoAvailable: filters.availability == "local" || withLocalVideo[scene.ID],
+			Watched:             scene.IsWatched, InProgress: scene.InProgress, Hidden: scene.IsHidden,
+		})
 	}
 	resp.WriteEntity(page)
+}
+
+func questCatalogSortOrder(db *gorm.DB, sort string) string {
+	switch sort {
+	case "", "release":
+		return "release_date DESC"
+	case "added":
+		return "added_date DESC"
+	case "title":
+		if db.Dialect().GetName() == "sqlite3" {
+			return "xbvr_lower(COALESCE(title, '')) ASC"
+		}
+		return "title ASC"
+	case "duration":
+		return "duration DESC"
+	default:
+		return ""
+	}
+}
+
+func questLocalVideoFiles(db *gorm.DB) *gorm.DB {
+	return db.Model(&models.File{}).
+		Where("type = ? AND volume_id IN (SELECT id FROM volumes WHERE type = ?)", "video", "local")
+}
+
+func questLocalVideoSceneIDs(query *gorm.DB) (map[uint]bool, error) {
+	var files []models.File
+	if err := query.Select("scene_id, path, filename").Find(&files).Error; err != nil {
+		return nil, err
+	}
+	found := make(map[uint]bool)
+	for _, file := range files {
+		if !found[file.SceneID] && questLocalVideoInfo(file) != nil {
+			found[file.SceneID] = true
+		}
+	}
+	return found, nil
+}
+
+func questLocalVideoInfo(file models.File) os.FileInfo {
+	info, err := os.Stat(file.GetPath())
+	if err != nil || !info.Mode().IsRegular() {
+		return nil
+	}
+	return info
 }
 
 func questSceneSearch(term string) func(*gorm.DB) *gorm.DB {
@@ -161,7 +254,7 @@ func questSceneSearch(term string) func(*gorm.DB) *gorm.DB {
 		return query.Where(fmt.Sprintf(`(%s OR %s OR EXISTS (
 				SELECT 1 FROM scene_cast JOIN actors ON actors.id = scene_cast.actor_id
 				WHERE scene_cast.scene_id = scenes.id AND %s
-			))`, matches("scenes.title"), matches("scenes.studio"), matches("actors.name")), term, term, term)
+			))`, matches("scenes.title"), matches(questCatalogStudio), matches("actors.name")), term, term, term)
 	}
 }
 
@@ -189,7 +282,7 @@ func (i questLibraryResource) scene(req *restful.Request, resp *restful.Response
 	}
 
 	var files []models.File
-	query := db.Preload("Volume").Where("scene_id = ? AND type = ?", scene.ID, "video")
+	query := questLocalVideoFiles(db).Where("scene_id = ?", scene.ID)
 	if sort := config.Config.Interfaces.Players.VideoSortSeq; sort != "" {
 		query = query.Order(sort)
 	}
@@ -202,22 +295,14 @@ func (i questLibraryResource) scene(req *restful.Request, resp *restful.Response
 		questSceneSummary: summarizeQuestScene(scene),
 		Access:            1,
 		Description:       scene.Synopsis,
-		Studio:            scene.Studio,
-		WatchLater:        scene.Watchlist,
 		Media:             make([]questMedia, 0, len(files)),
-	}
-	if scene.ReleaseDate.Year() > 1900 {
-		details.DateReleased = scene.ReleaseDate.Format("2006-01-02")
 	}
 	for _, performer := range scene.Cast {
 		details.Performers = append(details.Performers, performer.Name)
 	}
 	for _, file := range files {
-		if file.Volume.Type != "local" {
-			continue
-		}
-		stat, err := os.Stat(file.GetPath())
-		if err != nil || !stat.Mode().IsRegular() {
+		stat := questLocalVideoInfo(file)
+		if stat == nil {
 			continue
 		}
 
@@ -250,7 +335,13 @@ func questPageParameter(value string, fallback int) (int, error) {
 }
 
 func summarizeQuestScene(scene models.Scene) questSceneSummary {
-	summary := questSceneSummary{ID: scene.ID, Title: scene.Title, Duration: int64(scene.Duration) * time.Minute.Milliseconds()}
+	summary := questSceneSummary{
+		ID: scene.ID, Title: scene.Title, Studio: scene.Studio,
+		Duration: int64(scene.Duration) * time.Minute.Milliseconds(), WatchLater: scene.Watchlist,
+	}
+	if scene.ReleaseDate.Year() > 1900 {
+		summary.DateReleased = scene.ReleaseDate.Format("2006-01-02")
+	}
 	if strings.TrimSpace(scene.CoverURL) != "" {
 		summary.Thumbnail = getHeresphereThumbnailPath(scene)
 	}

@@ -35,6 +35,8 @@ func TestQuestContinueWatchingUsesXBVRUnfinishedScenes(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	migrateQuestCatalogFixture(t, db)
+
 	previous := config.Config.Interfaces.DeoVR
 	t.Cleanup(func() { config.Config.Interfaces.DeoVR = previous })
 	password, err := bcrypt.GenerateFromPassword([]byte("test-password"), bcrypt.MinCost)

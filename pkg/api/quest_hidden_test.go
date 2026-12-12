@@ -26,6 +26,8 @@ func TestQuestOnlyShowsHiddenScenesInExplicitCatalog(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	migrateQuestCatalogFixture(t, db)
+
 	previous := config.Config.Interfaces.DeoVR
 	t.Cleanup(func() { config.Config.Interfaces.DeoVR = previous })
 	config.Config.Interfaces.DeoVR.Enabled = true

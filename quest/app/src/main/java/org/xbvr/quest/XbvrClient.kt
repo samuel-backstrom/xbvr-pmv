@@ -9,9 +9,21 @@ import java.net.URLEncoder
 
 internal data class Collection(val name: String, val entries: List<URI>)
 
-internal data class CatalogScene(val id: Long, val title: String, val thumbnail: URI?, val durationMs: Long)
+internal data class CatalogScene(
+    val id: Long,
+    val title: String,
+    val thumbnail: URI?,
+    val durationMs: Long,
+    val studio: String = "",
+    val dateReleased: String = "",
+    val localVideoAvailable: Boolean = false,
+    val watched: Boolean = false,
+    val inProgress: Boolean = false,
+    val hidden: Boolean = false,
+    val watchLater: Boolean? = null,
+)
 internal data class CatalogPage(val scenes: List<CatalogScene>, val nextOffset: Int?)
-internal data class WatchLaterUpdate(val scene: Scene?, val failure: Throwable?)
+internal data class WatchLaterUpdate(val saved: Boolean?, val failure: Throwable?)
 internal class XbvrHttpException(val status: Int) : IOException("XBVR returned HTTP $status.")
 
 internal enum class VideoFormat(val label: String) {
@@ -52,6 +64,8 @@ internal class XbvrClient(server: String, private val username: String, private 
         hidden: Boolean = false,
         query: String = "",
         view: String? = null,
+        sort: CatalogSort = CatalogSort.RELEASE,
+        filters: CatalogFilters = CatalogFilters(),
     ): CatalogPage {
         require(offset >= 0 && limit in 1..100)
         val parameters = buildString {
@@ -59,19 +73,42 @@ internal class XbvrClient(server: String, private val username: String, private 
             if (hidden) append("&hidden=true")
             if (query.isNotBlank()) append("&q=${URLEncoder.encode(query, Charsets.UTF_8.name())}")
             if (view != null) append("&view=${URLEncoder.encode(view, Charsets.UTF_8.name())}")
+            sort.parameter?.let { append("&sort=$it") }
+            filters.availability?.let { append("&availability=${it.parameter}") }
+            filters.watched?.let { append("&watched=$it") }
+            filters.inProgress?.let { append("&inProgress=$it") }
+            filters.watchLater?.let { append("&watchLater=$it") }
+            filters.studios.forEach { append("&studio=${URLEncoder.encode(it, Charsets.UTF_8.name())}") }
+            filters.tags.forEach { append("&tag=${URLEncoder.encode(it, Charsets.UTF_8.name())}") }
         }
         val data = request(endpoint.resolve("quest/catalog?$parameters"))
         val scenes = data.getJSONArray("scenes").objects().map { scene ->
             CatalogScene(
-                scene.getLong("id"),
-                scene.optString("title").ifBlank { "Untitled scene" },
-                resolveLibraryAsset(scene.optString("thumbnailImage")),
-                scene.optLong("duration"),
+                id = scene.getLong("id"),
+                title = scene.optString("title").ifBlank { "Untitled scene" },
+                thumbnail = resolveLibraryAsset(scene.optString("thumbnailImage")),
+                durationMs = scene.optLong("duration"),
+                studio = scene.optString("studio"),
+                dateReleased = scene.optString("dateReleased"),
+                localVideoAvailable = scene.optBoolean("localVideoAvailable"),
+                watched = scene.optBoolean("watched"),
+                inProgress = scene.optBoolean("inProgress"),
+                hidden = scene.optBoolean("hidden"),
+                watchLater = if (scene.isNull("watchLater")) null else scene.getBoolean("watchLater"),
             )
         }.toList()
         val nextOffset = if (data.isNull("nextOffset")) null else data.getInt("nextOffset")
         if (nextOffset != null && nextOffset <= offset) throw IOException("XBVR returned an invalid catalog page.")
         return CatalogPage(scenes, nextOffset)
+    }
+
+    fun catalogFilterChoices(): CatalogFilterChoices {
+        val data = request(endpoint.resolve("quest/catalog/filters"))
+        fun names(key: String): List<String> {
+            val values = data.getJSONArray(key)
+            return List(values.length()) { values.getString(it) }
+        }
+        return CatalogFilterChoices(names("studios"), names("tags"))
     }
 
     fun scene(id: Long): Scene {
@@ -105,10 +142,17 @@ internal class XbvrClient(server: String, private val username: String, private 
 
     fun updateWatchLater(id: Long, saved: Boolean): WatchLaterUpdate {
         require(id > 0) { "Invalid XBVR scene ID." }
-        val write = runCatching { request(endpoint.resolve("quest/scenes/$id/watch-later"), watchLater = saved) }
-        // A failed response can arrive after the write was committed, so reload the server's state.
-        val refreshed = runCatching { scene(id) }
-        return WatchLaterUpdate(refreshed.getOrNull(), write.exceptionOrNull() ?: refreshed.exceptionOrNull())
+        val write = runCatching {
+            request(endpoint.resolve("quest/scenes/$id/watch-later"), watchLater = saved).getBoolean("watchLater")
+        }
+        return write.fold(
+            onSuccess = { WatchLaterUpdate(it, null) },
+            onFailure = { error ->
+                // The server can commit the write before the response fails.
+                val confirmed = runCatching { scene(id).watchLater }.getOrNull()
+                WatchLaterUpdate(confirmed, error)
+            },
+        )
     }
 
     private fun resolveLibraryAsset(url: String): URI? {

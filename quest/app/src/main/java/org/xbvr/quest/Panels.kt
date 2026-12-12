@@ -6,6 +6,7 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
+import android.graphics.drawable.StateListDrawable
 import android.text.Editable
 import android.text.InputType
 import android.text.TextUtils
@@ -14,14 +15,19 @@ import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewTreeObserver
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
+import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
+import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ListView
+import android.widget.PopupMenu
 import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.TextView
@@ -35,6 +41,8 @@ private val border = Color.rgb(55, 74, 90)
 private val textColor = Color.rgb(242, 247, 251)
 private val secondary = Color.rgb(173, 192, 207)
 private val accent = Color.rgb(114, 230, 195)
+private val savedBookmark = Color.rgb(247, 197, 117)
+private val savedBookmarkSurface = Color.rgb(66, 47, 29)
 private val errorColor = Color.rgb(255, 179, 170)
 
 internal fun playbackTime(ms: Long): String {
@@ -48,10 +56,29 @@ internal fun playbackTime(ms: Long): String {
 
 private fun Context.dp(value: Int) = (value * resources.displayMetrics.density).roundToInt()
 
-private fun rounded(fill: Int, radius: Int, context: Context, stroke: Int? = null) = GradientDrawable().apply {
-    setColor(fill)
-    cornerRadius = context.dp(radius).toFloat()
-    if (stroke != null) setStroke(context.dp(1), stroke)
+private fun rounded(fill: Int, radius: Int, context: Context, stroke: Int? = null, strokeWidth: Int = 1) =
+    GradientDrawable().apply {
+        setColor(fill)
+        cornerRadius = context.dp(radius).toFloat()
+        if (stroke != null) setStroke(context.dp(strokeWidth), stroke)
+    }
+
+private fun interactiveBackground(context: Context, fill: Int, radius: Int) = StateListDrawable().apply {
+    val highlight = if (fill == accent) canvasColor else accent
+    addState(intArrayOf(android.R.attr.state_focused), rounded(fill, radius, context, highlight, strokeWidth = 2))
+    addState(intArrayOf(android.R.attr.state_hovered), rounded(fill, radius, context, highlight, strokeWidth = 2))
+    addState(intArrayOf(), rounded(fill, radius, context, border))
+}
+
+private fun View.beforeNextDraw(action: () -> Unit) {
+    val observer = viewTreeObserver
+    observer.addOnPreDrawListener(object : ViewTreeObserver.OnPreDrawListener {
+        override fun onPreDraw(): Boolean {
+            (if (observer.isAlive) observer else viewTreeObserver).removeOnPreDrawListener(this)
+            if (isAttachedToWindow) action()
+            return true
+        }
+    })
 }
 
 private fun View.pad(horizontal: Int, vertical: Int) = setPadding(
@@ -71,21 +98,26 @@ private fun Context.button(value: String, primary: Boolean = false, action: () -
     isAllCaps = false
     textSize = 15f
     typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-    setTextColor(if (primary) canvasColor else textColor)
     stateListAnimator = null
     minimumHeight = 0
     minHeight = 0
     pad(16, 8)
+    styleButton(primary)
+    isFocusable = true
+    setOnClickListener { action() }
+}
+
+private fun Button.styleButton(primary: Boolean) {
+    setTextColor(if (primary) canvasColor else textColor)
     background = RippleDrawable(
         ColorStateList.valueOf(0x33FFFFFF),
-        rounded(if (primary) accent else surface, 10, context), null,
+        interactiveBackground(context, if (primary) accent else surface, 10), null,
     )
-    setOnClickListener { action() }
 }
 
 private fun LinearLayout.addSpaced(view: View, horizontal: Boolean = false) {
     val params = if (horizontal) {
-        LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, context.dp(42)).apply {
+        LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, context.dp(48)).apply {
             marginEnd = context.dp(8)
         }
     } else {
@@ -106,13 +138,15 @@ internal class LibraryPanel(root: FrameLayout) {
     private val toolbar = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
     private val body = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
     private val status = context.label("", 15f, secondary)
+    private var catalogGrid: SceneGrid? = null
+    val catalogScrollY: Int? get() = catalogGrid?.scroll?.scrollY
 
     init {
         root.removeAllViews()
         root.addView(column, FrameLayout.LayoutParams(-1, -1))
         val wordmark = context.label("XBVR Quest", 31f, textColor, bold = true)
         toolbar.addView(wordmark, LinearLayout.LayoutParams(0, -2, 1f))
-        column.addView(toolbar, LinearLayout.LayoutParams(-1, context.dp(49)))
+        column.addView(toolbar, LinearLayout.LayoutParams(-1, context.dp(54)))
         column.addView(body, LinearLayout.LayoutParams(-1, 0, 1f))
         column.addView(status, LinearLayout.LayoutParams(-1, context.dp(24)))
     }
@@ -125,13 +159,14 @@ internal class LibraryPanel(root: FrameLayout) {
     private fun clear() {
         while (toolbar.childCount > 1) toolbar.removeViewAt(1)
         body.removeAllViews()
+        catalogGrid = null
         message("")
     }
 
     fun connectionForm(savedAddress: String, connected: Boolean, back: () -> Unit,
                        connect: (String, String, String) -> Unit) {
         clear()
-        if (connected) toolbar.addSpaced(context.button("Library", action = back), horizontal = true)
+        if (connected) toolbar.addSpaced(context.button("Back to catalog", action = back), horizontal = true)
         val scroll = ScrollView(context).apply { isFillViewport = true }
         val form = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
@@ -170,37 +205,60 @@ internal class LibraryPanel(root: FrameLayout) {
         pad(12, 3)
     }
 
-    fun home(destinations: List<Pair<String, () -> Unit>>, settings: () -> Unit) {
-        clear()
-        toolbar.addSpaced(context.button("Server", action = settings), horizontal = true)
-        body.addSpaced(context.label("Library", 29f, bold = true))
-        destinations.forEach { (title, open) ->
-            body.addSpaced(context.button(title, primary = true, action = open).apply { minHeight = context.dp(64) })
-        }
-    }
+    data class CatalogAction(val label: String, val selected: Boolean = false, val open: () -> Unit)
+    data class SearchInput(val text: String, val edit: (String) -> Unit, val submit: (String) -> Unit)
+    data class SortInput(val selected: CatalogSort, val select: (CatalogSort) -> Unit)
+    data class FilterInput(val selected: CatalogFilters, val open: () -> Unit, val clear: () -> Unit)
+    data class CardSizeInput(val selected: SceneCardSize, val select: (SceneCardSize) -> Unit)
 
-    data class SearchInput(val text: String, val edit: (String) -> Unit, val submit: () -> Unit)
-
-    fun catalogPage(title: String, pageNumber: Int, hasScenes: Boolean, home: (() -> Unit)?,
-                    previous: (() -> Unit)?, next: (() -> Unit)?, catalogAction: Pair<String, () -> Unit>? = null,
-                    search: SearchInput? = null) {
+    fun catalogPage(
+        destinations: List<CatalogAction>,
+        actions: List<CatalogAction>,
+        pageNumber: Int,
+        sceneCount: Int,
+        scrollY: Int,
+        previous: (() -> Unit)?,
+        next: (() -> Unit)?,
+        search: SearchInput? = null,
+        sort: SortInput? = null,
+        filters: FilterInput? = null,
+        cardSize: CardSizeInput,
+    ) {
         clear()
-        home?.let { toolbar.addSpaced(context.button("Home", action = it), horizontal = true) }
-        catalogAction?.let { (label, action) ->
-            toolbar.addSpaced(context.button(label, action = action), horizontal = true)
+        for (destination in destinations + actions) {
+            val button = context.button(destination.label, primary = destination.selected, action = destination.open)
+            if (destination.selected) button.contentDescription = "${destination.label}, current view"
+            toolbar.addSpaced(button, horizontal = true)
         }
-        if (search == null) {
-            body.addSpaced(context.label(title, 24f, bold = true))
-        } else {
-            searchField(search)
+        val controls = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
+        search?.let { controls.searchField(it) }
+        filters?.let { input ->
+            controls.addSpaced(context.button("Filters", primary = input.selected.active, action = input.open), horizontal = true)
         }
-        if (hasScenes) cardGrid()
+        sort?.let { controls.sortMenu(it) }
+        controls.cardSizePicker(cardSize)
+        body.addSpaced(controls)
+        filters?.takeIf { it.selected.active }?.let { input ->
+            val summary = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
+            val names = context.label(input.selected.activeLabels().joinToString("  ·  "), 15f, secondary).apply {
+                maxLines = 2
+                ellipsize = TextUtils.TruncateAt.END
+            }
+            summary.addView(names, LinearLayout.LayoutParams(0, -2, 1f))
+            summary.addSpaced(context.button("Clear filters", action = input.clear), horizontal = true)
+            body.addSpaced(summary)
+        }
+        if (sceneCount > 0) {
+            catalogGrid = SceneGrid(sceneCount, cardSize.selected.columns, context).also { grid ->
+                body.addView(grid.scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+                if (scrollY > 0) grid.scroll.beforeNextDraw { grid.scroll.scrollTo(0, scrollY) }
+            }
+        }
         pageControls("Page $pageNumber", previous, next)
     }
 
-    private fun searchField(search: SearchInput) {
-        val row = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
-        val input = field("Search the library", "Title, performer, or studio", InputType.TYPE_TEXT_VARIATION_NORMAL)
+    private fun LinearLayout.searchField(search: SearchInput) {
+        val input = field("Search scenes by title, performer, or studio", "Title, performer, or studio", InputType.TYPE_TEXT_VARIATION_NORMAL)
         input.setText(search.text)
         input.setSelection(input.length())
         input.imeOptions = EditorInfo.IME_ACTION_SEARCH
@@ -209,21 +267,173 @@ internal class LibraryPanel(root: FrameLayout) {
             override fun onTextChanged(text: CharSequence, start: Int, before: Int, count: Int) = search.edit(text.toString())
             override fun afterTextChanged(text: Editable) = Unit
         })
-        val submit = {
+        fun submit(text: String) {
             context.getSystemService(InputMethodManager::class.java)?.hideSoftInputFromWindow(input.windowToken, 0)
-            search.submit()
+            search.submit(text)
         }
         input.setOnEditorActionListener { _, action, event ->
             val enter = event?.keyCode == KeyEvent.KEYCODE_ENTER || event?.keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER
             val handled = action == EditorInfo.IME_ACTION_SEARCH || enter
-            if (handled && (event == null || event.action == KeyEvent.ACTION_UP)) submit()
+            if (handled && (event == null || event.action == KeyEvent.ACTION_UP)) submit(input.text.toString())
             handled
         }
-        row.addView(input, LinearLayout.LayoutParams(0, context.dp(42), 1f).apply {
-            marginEnd = context.dp(10)
+        addView(input, LinearLayout.LayoutParams(0, context.dp(48), 1f).apply {
+            marginEnd = context.dp(8)
         })
-        row.addView(context.button("Search", primary = true, action = submit))
-        body.addSpaced(row)
+        addSpaced(context.button("Search", primary = true) { submit(input.text.toString()) }, horizontal = true)
+        addSpaced(context.button("Clear search") { submit("") }, horizontal = true)
+    }
+
+    private fun LinearLayout.sortMenu(sort: SortInput) {
+        val anchor = context.button("Sort: ${sort.selected.label} ▾") {}
+        anchor.contentDescription = "Sort scenes, ${sort.selected.label}"
+        anchor.setOnClickListener {
+            val menu = PopupMenu(context, anchor, Gravity.END)
+            for ((index, option) in CatalogSort.entries.withIndex()) {
+                menu.menu.add(0, index, index, option.label).isChecked = option == sort.selected
+            }
+            menu.menu.setGroupCheckable(0, true, true)
+            menu.setOnMenuItemClickListener { item ->
+                sort.select(CatalogSort.entries[item.itemId])
+                true
+            }
+            menu.show()
+        }
+        addSpaced(anchor, horizontal = true)
+    }
+
+    fun editFilters(
+        selected: CatalogFilters,
+        choices: CatalogFilterChoices,
+        back: () -> Unit,
+        apply: (CatalogFilters) -> Unit,
+    ) {
+        clear()
+        var draft = selected
+        toolbar.addSpaced(context.button("Cancel", action = back), horizontal = true)
+        toolbar.addSpaced(context.button("Clear filters") { apply(CatalogFilters()) }, horizontal = true)
+        toolbar.addSpaced(context.button("Apply filters", primary = true) { apply(draft) }, horizontal = true)
+        body.addSpaced(context.label("Filters", 24f, bold = true))
+        val row = LinearLayout(context)
+        body.addView(row, LinearLayout.LayoutParams(-1, 0, 1f))
+        val status = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+        row.addView(status, LinearLayout.LayoutParams(context.dp(270), -1))
+        status.filterMenu(
+            "Availability", null to "Any availability", CatalogAvailability.entries.map { it to it.label }, selected.availability,
+        ) { draft = draft.copy(availability = it) }
+        status.filterMenu("Watched", null to "Any", listOf(true to "Watched", false to "Unwatched"), selected.watched) {
+            draft = draft.copy(watched = it)
+        }
+        status.filterMenu("In Progress", null to "Any", listOf(true to "In Progress", false to "Not in Progress"), selected.inProgress) {
+            draft = draft.copy(inProgress = it)
+        }
+        status.filterMenu("Watch Later", null to "Any", listOf(true to "On Watch Later", false to "Not on Watch Later"), selected.watchLater) {
+            draft = draft.copy(watchLater = it)
+        }
+        row.filterChoices("Studio", choices.studios, selected.studios) { draft = draft.copy(studios = it) }
+        row.filterChoices("Tags", choices.tags, selected.tags) { draft = draft.copy(tags = it) }
+    }
+
+    private fun <T> LinearLayout.filterMenu(
+        label: String,
+        any: Pair<T?, String>,
+        choices: List<Pair<T, String>>,
+        selected: T?,
+        select: (T?) -> Unit,
+    ) {
+        val options = listOf(any) + choices
+        var current = selected
+        val anchor = context.button("", primary = selected != null) {}
+        fun update() {
+            anchor.text = "$label · ${options.first { it.first == current }.second} ▾"
+            anchor.styleButton(primary = current != null)
+        }
+        update()
+        anchor.setOnClickListener {
+            val menu = PopupMenu(context, anchor, Gravity.END)
+            options.forEachIndexed { index, (value, name) ->
+                menu.menu.add(0, index, index, name).isChecked = value == current
+            }
+            menu.menu.setGroupCheckable(0, true, true)
+            menu.setOnMenuItemClickListener { item ->
+                current = options[item.itemId].first
+                select(current)
+                update()
+                true
+            }
+            menu.show()
+        }
+        addSpaced(anchor)
+    }
+
+    private fun LinearLayout.filterChoices(
+        label: String,
+        choices: List<String>,
+        selected: Set<String>,
+        select: (Set<String>) -> Unit,
+    ) {
+        val values = (choices + selected).distinct()
+        val checked = selected.toMutableSet()
+        val column = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+        addView(column, LinearLayout.LayoutParams(0, -1, 1f).apply { marginStart = context.dp(16) })
+        val title = context.label(label, 17f, bold = true)
+        val input = field("Find $label", "Find $label", InputType.TYPE_TEXT_VARIATION_NORMAL)
+        val list = ListView(context).apply { choiceMode = ListView.CHOICE_MODE_MULTIPLE }
+        fun updateTitle() {
+            title.text = if (checked.isEmpty()) label else "$label (${checked.size})"
+        }
+        fun showChoices(term: String) {
+            val visible = values.filter { it.contains(term.trim(), ignoreCase = true) }
+            list.clearChoices()
+            list.adapter = ArrayAdapter(context, android.R.layout.simple_list_item_multiple_choice, visible)
+            visible.forEachIndexed { index, name -> list.setItemChecked(index, name in checked) }
+        }
+        list.setOnItemClickListener { _, _, position, _ ->
+            val name = list.getItemAtPosition(position) as String
+            if (list.isItemChecked(position)) checked.add(name) else checked.remove(name)
+            updateTitle()
+            select(checked.toSet())
+        }
+        input.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(text: CharSequence, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(text: CharSequence, start: Int, before: Int, count: Int) = showChoices(text.toString())
+            override fun afterTextChanged(text: Editable) = Unit
+        })
+        column.addSpaced(title)
+        column.addView(input, LinearLayout.LayoutParams(-1, context.dp(44)))
+        column.addView(list, LinearLayout.LayoutParams(-1, 0, 1f))
+        updateTitle()
+        showChoices("")
+    }
+
+    private fun LinearLayout.cardSizePicker(input: CardSizeInput) {
+        val buttons = mutableMapOf<SceneCardSize, Button>()
+        var selected = input.selected
+        for (size in SceneCardSize.entries) {
+            val button = context.button(size.shorthand, primary = size == selected) {
+                if (size != selected) {
+                    buttons.getValue(selected).apply {
+                        isSelected = false
+                        styleButton(primary = false)
+                    }
+                    buttons.getValue(size).apply {
+                        isSelected = true
+                        styleButton(primary = true)
+                    }
+                    selected = size
+                    input.select(size)
+                    catalogGrid?.resize(size.columns)
+                }
+            }.apply {
+                contentDescription = size.label
+                isSelected = size == selected
+                pad(0, 8)
+            }
+            buttons[size] = button
+            addView(button, LinearLayout.LayoutParams(context.dp(48), context.dp(48)).apply {
+                if (size != SceneCardSize.LARGE) marginEnd = context.dp(4)
+            })
+        }
     }
 
     fun browseState(text: String, retry: (() -> Unit)? = null) {
@@ -270,6 +480,191 @@ internal class LibraryPanel(root: FrameLayout) {
             if (page > 0) ({ changePage(page - 1) }) else null,
             if (page + 1 < pageCount) ({ changePage(page + 1) }) else null,
         )
+    }
+
+    private class SceneGrid(sceneCount: Int, columns: Int, context: Context) {
+        private val cards = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+        val scroll = ScrollView(context).apply {
+            isFocusable = false
+            addView(cards)
+        }
+        private val slots = List(sceneCount) { index -> FrameLayout(context).apply { tag = "card-$index" } }
+        private var restoreScheduled = false
+
+        init {
+            arrange(columns)
+        }
+
+        fun resize(columns: Int) {
+            if (!restoreScheduled) {
+                val focused = cards.findFocus()
+                val anchor = slots.firstOrNull { it.hasFocus() } ?: slots.firstOrNull { slot ->
+                    (slot.parent as View).bottom > scroll.scrollY
+                } ?: slots.first()
+                val offset = scroll.scrollY - (anchor.parent as View).top
+                restoreScheduled = true
+                cards.beforeNextDraw {
+                    val row = anchor.parent as View
+                    scroll.scrollTo(0, row.top + offset.coerceIn(0, (row.height - 1).coerceAtLeast(0)))
+                    focused?.requestFocus()
+                    restoreScheduled = false
+                }
+            }
+            arrange(columns)
+        }
+
+        private fun arrange(columns: Int) {
+            val context = cards.context
+            slots.forEach { (it.parent as? ViewGroup)?.removeView(it) }
+            cards.removeAllViews()
+            for (group in slots.chunked(columns)) {
+                val row = LinearLayout(context)
+                cards.addView(row, LinearLayout.LayoutParams(-1, -2))
+                repeat(columns) { column ->
+                    val slot = group.getOrNull(column) ?: View(context)
+                    row.addView(slot, LinearLayout.LayoutParams(0, -2, 1f).apply {
+                        if (column < columns - 1) marginEnd = context.dp(12)
+                        topMargin = context.dp(10)
+                    })
+                }
+            }
+        }
+    }
+
+    private class SceneArtwork(context: Context) : FrameLayout(context) {
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            val width = View.MeasureSpec.getSize(widthMeasureSpec)
+            super.onMeasure(widthMeasureSpec, View.MeasureSpec.makeMeasureSpec(width * 9 / 16, View.MeasureSpec.EXACTLY))
+        }
+    }
+
+    fun sceneCard(index: Int, scene: CatalogScene, watchLater: (() -> Unit)?, open: () -> Unit): ImageView? {
+        val slot = body.findViewWithTag<FrameLayout>("card-$index") ?: return null
+        val card = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            background = rounded(surface, 12, context)
+            foreground = RippleDrawable(
+                ColorStateList.valueOf(0x33FFFFFF), interactiveBackground(context, Color.TRANSPARENT, 12), null,
+            )
+            clipToOutline = true
+            isFocusable = true
+            tag = "scene-${scene.id}"
+            setOnClickListener { open() }
+        }
+        val artwork = SceneArtwork(context)
+        card.addView(artwork, LinearLayout.LayoutParams(-1, -2))
+        val image = ImageView(context).apply {
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            setBackgroundColor(imagePlaceholder)
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+        artwork.addView(image, FrameLayout.LayoutParams(-1, -1))
+        artwork.addView(View(context).apply {
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(Color.TRANSPARENT, 0x99000000.toInt()),
+            )
+        }, FrameLayout.LayoutParams(-1, context.dp(56), Gravity.BOTTOM))
+        if (scene.localVideoAvailable) {
+            val icon = ImageView(context).apply {
+                setImageResource(R.drawable.ic_local_video)
+                scaleType = ImageView.ScaleType.CENTER
+                background = rounded(0xd9151e29.toInt(), 15, context)
+                contentDescription = "Local video available"
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
+            }
+            artwork.addView(icon, FrameLayout.LayoutParams(context.dp(30), context.dp(30), Gravity.TOP or Gravity.START).apply {
+                topMargin = context.dp(8)
+                marginStart = context.dp(8)
+            })
+        }
+        val artFooter = LinearLayout(context).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            pad(8, 8)
+        }
+        artwork.addView(artFooter, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
+        for (status in listOfNotNull(
+            "Hidden".takeIf { scene.hidden },
+            "Watched".takeIf { scene.watched },
+            "In Progress".takeIf { scene.inProgress },
+        )) {
+            artFooter.addView(sceneBadge(status, if (status == "In Progress") 0xffffce82.toInt() else textColor),
+                LinearLayout.LayoutParams(-2, -2).apply { marginEnd = context.dp(4) })
+        }
+        artFooter.addView(View(context), LinearLayout.LayoutParams(0, 0, 1f))
+        if (scene.durationMs > 0) artFooter.addView(sceneBadge(playbackTime(scene.durationMs), textColor))
+
+        val metadata = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            pad(12, 8)
+        }
+        val title = context.label(scene.title, 16f, bold = true).apply {
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+        }
+        metadata.addView(title)
+        val byline = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
+        val studio = context.label(scene.studio, 13f, accent).apply {
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+        }
+        byline.addView(studio, LinearLayout.LayoutParams(0, -2, 1f))
+        if (scene.dateReleased.isNotBlank()) {
+            byline.addView(context.label(scene.dateReleased, 13f, secondary))
+        }
+        metadata.addView(byline, LinearLayout.LayoutParams(-1, -2).apply { topMargin = context.dp(3) })
+        card.addView(metadata)
+        slot.removeAllViews()
+        slot.addView(card, FrameLayout.LayoutParams(-1, -2))
+        if (watchLater != null) {
+            val bookmark = ImageButton(context).apply {
+                tag = "watch-later-${scene.id}"
+                scaleType = ImageView.ScaleType.CENTER
+                stateListAnimator = null
+                isFocusable = true
+                setOnClickListener { watchLater() }
+            }
+            slot.addView(bookmark, FrameLayout.LayoutParams(context.dp(48), context.dp(48), Gravity.TOP or Gravity.END).apply {
+                topMargin = context.dp(8)
+                marginEnd = context.dp(8)
+            })
+        }
+        return image
+    }
+
+    fun watchLaterState(scene: CatalogScene, pending: Boolean, retry: Boolean) {
+        val bookmark = body.findViewWithTag<ImageButton>("watch-later-${scene.id}") ?: return
+        val saved = scene.watchLater == true
+        val label = when {
+            pending -> "Updating Watch Later"
+            retry && saved -> "Retry removing from Watch Later"
+            retry -> "Retry adding to Watch Later"
+            saved -> "Remove from Watch Later"
+            else -> "Add to Watch Later"
+        }
+        bookmark.setImageResource(if (saved) R.drawable.ic_bookmark_saved else R.drawable.ic_bookmark)
+        bookmark.imageTintList = ColorStateList.valueOf(if (saved) savedBookmark else textColor)
+        bookmark.background = RippleDrawable(
+            ColorStateList.valueOf(0x33FFFFFF),
+            interactiveBackground(context, if (saved) savedBookmarkSurface else canvasColor, 10), null,
+        )
+        bookmark.contentDescription = "$label, ${scene.title}"
+        bookmark.tooltipText = label
+        bookmark.isEnabled = !pending
+        bookmark.alpha = if (pending) 0.6f else 1f
+    }
+
+    fun focusScene(id: Long) {
+        val card = body.findViewWithTag<View>("scene-$id") ?: return
+        card.post {
+            if (card.isAttachedToWindow) card.requestFocusFromTouch()
+        }
+    }
+
+    private fun sceneBadge(value: String, color: Int) = context.label(value, 13f, color, bold = true).apply {
+        background = rounded(0xd9151e29.toInt(), 8, context)
+        maxLines = 1
+        pad(5, 3)
     }
 
     private fun cardGrid() {
