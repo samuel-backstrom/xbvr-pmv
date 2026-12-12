@@ -26,7 +26,7 @@ func TestQuestScenesGridShowsMetadataAndMarksOnlyPresentLocalVideos(t *testing.T
 		t.Fatal(err)
 	}
 	defer db.Close()
-	if err := db.AutoMigrate(&models.Scene{}, &models.File{}, &models.Volume{}, &models.History{}).Error; err != nil {
+	if err := db.AutoMigrate(&models.Scene{}, &models.Actor{}, &models.File{}, &models.Volume{}, &models.History{}).Error; err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Exec(`INSERT INTO scenes
@@ -103,8 +103,12 @@ func TestQuestScenesGridShowsMetadataAndMarksOnlyPresentLocalVideos(t *testing.T
 	if !ordinary[1].Watched {
 		t.Errorf("missing watched status: %+v", ordinary[1])
 	}
-	if ordinary[2].Studio != "" {
-		t.Errorf("scene without a studio shows %q as its studio", ordinary[2].Studio)
+	if ordinary[2].Studio != "Remote Site" {
+		t.Errorf("scene without a studio shows %q, want the site fallback", ordinary[2].Studio)
+	}
+	studioSearch := cards("?q=remote+site")
+	if len(studioSearch) != 1 || studioSearch[0].Title != "Remote video" {
+		t.Errorf("search for the displayed studio returned %+v", studioSearch)
 	}
 	hidden := cards("?hidden=true")
 	if len(hidden) != 1 || hidden[0].Title != "Hidden" || !hidden[0].Hidden || !hidden[0].LocalVideoAvailable {

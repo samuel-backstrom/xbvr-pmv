@@ -18,6 +18,7 @@ import android.view.ViewGroup
 import android.view.ViewTreeObserver
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
+import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
@@ -25,6 +26,7 @@ import android.widget.HorizontalScrollView
 import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ListView
 import android.widget.PopupMenu
 import android.widget.ScrollView
 import android.widget.SeekBar
@@ -206,6 +208,7 @@ internal class LibraryPanel(root: FrameLayout) {
     data class CatalogAction(val label: String, val selected: Boolean = false, val open: () -> Unit)
     data class SearchInput(val text: String, val edit: (String) -> Unit, val submit: (String) -> Unit)
     data class SortInput(val selected: CatalogSort, val select: (CatalogSort) -> Unit)
+    data class FilterInput(val selected: CatalogFilters, val open: () -> Unit, val clear: () -> Unit)
     data class CardSizeInput(val selected: SceneCardSize, val select: (SceneCardSize) -> Unit)
 
     fun catalogPage(
@@ -218,6 +221,7 @@ internal class LibraryPanel(root: FrameLayout) {
         next: (() -> Unit)?,
         search: SearchInput? = null,
         sort: SortInput? = null,
+        filters: FilterInput? = null,
         cardSize: CardSizeInput,
     ) {
         clear()
@@ -228,9 +232,22 @@ internal class LibraryPanel(root: FrameLayout) {
         }
         val controls = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
         search?.let { controls.searchField(it) }
+        filters?.let { input ->
+            controls.addSpaced(context.button("Filters", primary = input.selected.active, action = input.open), horizontal = true)
+        }
         sort?.let { controls.sortMenu(it) }
         controls.cardSizePicker(cardSize)
         body.addSpaced(controls)
+        filters?.takeIf { it.selected.active }?.let { input ->
+            val summary = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
+            val names = context.label(input.selected.activeLabels().joinToString("  ·  "), 15f, secondary).apply {
+                maxLines = 2
+                ellipsize = TextUtils.TruncateAt.END
+            }
+            summary.addView(names, LinearLayout.LayoutParams(0, -2, 1f))
+            summary.addSpaced(context.button("Clear filters", action = input.clear), horizontal = true)
+            body.addSpaced(summary)
+        }
         if (sceneCount > 0) {
             catalogGrid = SceneGrid(sceneCount, cardSize.selected.columns, context).also { grid ->
                 body.addView(grid.scroll, LinearLayout.LayoutParams(-1, 0, 1f))
@@ -283,6 +300,110 @@ internal class LibraryPanel(root: FrameLayout) {
             menu.show()
         }
         addSpaced(anchor, horizontal = true)
+    }
+
+    fun editFilters(
+        selected: CatalogFilters,
+        choices: CatalogFilterChoices,
+        back: () -> Unit,
+        apply: (CatalogFilters) -> Unit,
+    ) {
+        clear()
+        var draft = selected
+        toolbar.addSpaced(context.button("Cancel", action = back), horizontal = true)
+        toolbar.addSpaced(context.button("Clear filters") { apply(CatalogFilters()) }, horizontal = true)
+        toolbar.addSpaced(context.button("Apply filters", primary = true) { apply(draft) }, horizontal = true)
+        body.addSpaced(context.label("Filters", 24f, bold = true))
+        val row = LinearLayout(context)
+        body.addView(row, LinearLayout.LayoutParams(-1, 0, 1f))
+        val status = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+        row.addView(status, LinearLayout.LayoutParams(context.dp(270), -1))
+        status.filterMenu(
+            "Availability", null to "Any availability", CatalogAvailability.entries.map { it to it.label }, selected.availability,
+        ) { draft = draft.copy(availability = it) }
+        status.filterMenu("Watched", null to "Any", listOf(true to "Watched", false to "Unwatched"), selected.watched) {
+            draft = draft.copy(watched = it)
+        }
+        status.filterMenu("In Progress", null to "Any", listOf(true to "In Progress", false to "Not in Progress"), selected.inProgress) {
+            draft = draft.copy(inProgress = it)
+        }
+        status.filterMenu("Watch Later", null to "Any", listOf(true to "On Watch Later", false to "Not on Watch Later"), selected.watchLater) {
+            draft = draft.copy(watchLater = it)
+        }
+        row.filterChoices("Studio", choices.studios, selected.studios) { draft = draft.copy(studios = it) }
+        row.filterChoices("Tags", choices.tags, selected.tags) { draft = draft.copy(tags = it) }
+    }
+
+    private fun <T> LinearLayout.filterMenu(
+        label: String,
+        any: Pair<T?, String>,
+        choices: List<Pair<T, String>>,
+        selected: T?,
+        select: (T?) -> Unit,
+    ) {
+        val options = listOf(any) + choices
+        var current = selected
+        val anchor = context.button("", primary = selected != null) {}
+        fun update() {
+            anchor.text = "$label · ${options.first { it.first == current }.second} ▾"
+            anchor.styleButton(primary = current != null)
+        }
+        update()
+        anchor.setOnClickListener {
+            val menu = PopupMenu(context, anchor, Gravity.END)
+            options.forEachIndexed { index, (value, name) ->
+                menu.menu.add(0, index, index, name).isChecked = value == current
+            }
+            menu.menu.setGroupCheckable(0, true, true)
+            menu.setOnMenuItemClickListener { item ->
+                current = options[item.itemId].first
+                select(current)
+                update()
+                true
+            }
+            menu.show()
+        }
+        addSpaced(anchor)
+    }
+
+    private fun LinearLayout.filterChoices(
+        label: String,
+        choices: List<String>,
+        selected: Set<String>,
+        select: (Set<String>) -> Unit,
+    ) {
+        val values = (choices + selected).distinct()
+        val checked = selected.toMutableSet()
+        val column = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+        addView(column, LinearLayout.LayoutParams(0, -1, 1f).apply { marginStart = context.dp(16) })
+        val title = context.label(label, 17f, bold = true)
+        val input = field("Find $label", "Find $label", InputType.TYPE_TEXT_VARIATION_NORMAL)
+        val list = ListView(context).apply { choiceMode = ListView.CHOICE_MODE_MULTIPLE }
+        fun updateTitle() {
+            title.text = if (checked.isEmpty()) label else "$label (${checked.size})"
+        }
+        fun showChoices(term: String) {
+            val visible = values.filter { it.contains(term.trim(), ignoreCase = true) }
+            list.clearChoices()
+            list.adapter = ArrayAdapter(context, android.R.layout.simple_list_item_multiple_choice, visible)
+            visible.forEachIndexed { index, name -> list.setItemChecked(index, name in checked) }
+        }
+        list.setOnItemClickListener { _, _, position, _ ->
+            val name = list.getItemAtPosition(position) as String
+            if (list.isItemChecked(position)) checked.add(name) else checked.remove(name)
+            updateTitle()
+            select(checked.toSet())
+        }
+        input.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(text: CharSequence, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(text: CharSequence, start: Int, before: Int, count: Int) = showChoices(text.toString())
+            override fun afterTextChanged(text: Editable) = Unit
+        })
+        column.addSpaced(title)
+        column.addView(input, LinearLayout.LayoutParams(-1, context.dp(44)))
+        column.addView(list, LinearLayout.LayoutParams(-1, 0, 1f))
+        updateTitle()
+        showChoices("")
     }
 
     private fun LinearLayout.cardSizePicker(input: CardSizeInput) {

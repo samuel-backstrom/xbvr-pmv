@@ -38,6 +38,7 @@ class ScenesGridTest {
         val page = CatalogPage(listOf(CatalogScene(42, "Moon", null, 0)), nextOffset = 12)
         val ordinary = CatalogLocation()
             .withQuery("Moon").withSort(CatalogSort.TITLE)
+            .withFilters(CatalogFilters(watchLater = true, inProgress = true))
             .copy(offset = 6, previousOffsets = listOf(0), page = page, scrollY = 92, focusedSceneId = 42)
         for (destination in listOf(CatalogDestination.CONTINUE_WATCHING, CatalogDestination.WATCH_LATER)) {
             val shelf = ordinary.open(destination)

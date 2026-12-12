@@ -46,6 +46,11 @@ type questCatalogScene struct {
 	Hidden              bool `json:"hidden"`
 }
 
+type questCatalogRow struct {
+	models.Scene
+	InProgress bool
+}
+
 type questCatalogPage struct {
 	Access     int                 `json:"access"`
 	Scenes     []questCatalogScene `json:"scenes"`
@@ -73,6 +78,7 @@ type questSource struct {
 
 func (i questLibraryResource) routes(ws *restful.WebService) {
 	ws.Route(ws.POST("/quest/catalog").Filter(questPlayerAuth).To(i.catalog).Writes(questCatalogPage{}))
+	ws.Route(ws.POST("/quest/catalog/filters").Filter(questPlayerAuth).To(i.catalogFilterChoices).Writes(questCatalogFilterChoices{}))
 	ws.Route(ws.POST("/quest/scenes/{id}").Filter(questPlayerAuth).To(i.scene).Writes(questSceneDetails{}))
 	ws.Route(ws.POST("/quest/scenes/{id}/watch-later").Filter(questPlayerAuth).To(i.watchLater).Writes(questWatchLaterResponse{}))
 }
@@ -115,6 +121,12 @@ func (i questLibraryResource) catalog(req *restful.Request, resp *restful.Respon
 		return
 	}
 
+	filters, err := parseQuestCatalogFilters(req)
+	if err != nil {
+		resp.WriteErrorString(http.StatusBadRequest, err.Error())
+		return
+	}
+
 	db, err := i.openDB()
 	if err != nil {
 		writeQuestLibraryError(resp, err)
@@ -128,7 +140,7 @@ func (i questLibraryResource) catalog(req *restful.Request, resp *restful.Respon
 		return
 	}
 	hidden := view != "in-progress" && req.QueryParameter("hidden") == "true"
-	query := db.Model(&models.Scene{}).Where("is_hidden = ?", hidden)
+	query := filters.apply(db.Model(&models.Scene{}).Where("is_hidden = ?", hidden))
 	if term := strings.TrimSpace(req.QueryParameter("q")); term != "" {
 		query = query.Scopes(questSceneSearch(term))
 	}
@@ -142,14 +154,12 @@ func (i questLibraryResource) catalog(req *restful.Request, resp *restful.Respon
 		query = query.Order(order)
 	}
 
-	var scenes []struct {
-		models.Scene
-		InProgress bool
-	}
-	const fields = "id, title, cover_url, duration, studio, release_date, watchlist, is_watched, is_hidden, " +
+	const fields = "id, title, cover_url, duration, " + questCatalogStudio + " AS studio, " +
+		"release_date, watchlist, is_watched, is_hidden, " +
 		"CASE WHEN " + models.SceneInProgressCondition + " THEN 1 ELSE 0 END AS in_progress"
-	if err := query.Select(fields, models.InProgressWatchThresholdSeconds).
-		Order("id ASC").Limit(limit + 1).Offset(offset).Scan(&scenes).Error; err != nil {
+	query = query.Select(fields, models.InProgressWatchThresholdSeconds).Order("id ASC")
+	scenes, err := questCatalogResults(db, query, filters.availability, offset, limit+1)
+	if err != nil {
 		writeQuestLibraryError(resp, err)
 		return
 	}
@@ -165,20 +175,21 @@ func (i questLibraryResource) catalog(req *restful.Request, resp *restful.Respon
 		return
 	}
 
-	ids := make([]uint, 0, len(scenes))
-	for _, scene := range scenes {
-		ids = append(ids, scene.ID)
-	}
-	withLocalVideo, err := questLocalVideoSceneIDs(questLocalVideoFiles(db).Where("scene_id IN (?)", ids))
-	if err != nil {
-		writeQuestLibraryError(resp, err)
-		return
+	ids := questSceneIDs(scenes)
+	var withLocalVideo map[uint]bool
+	if filters.availability == "" {
+		withLocalVideo, err = questLocalVideoSceneIDs(questLocalVideoFiles(db).Where("scene_id IN (?)", ids))
+		if err != nil {
+			writeQuestLibraryError(resp, err)
+			return
+		}
 	}
 
 	for _, scene := range scenes {
 		page.Scenes = append(page.Scenes, questCatalogScene{
-			questSceneSummary: summarizeQuestScene(scene.Scene), LocalVideoAvailable: withLocalVideo[scene.ID],
-			Watched: scene.IsWatched, InProgress: scene.InProgress, Hidden: scene.IsHidden,
+			questSceneSummary:   summarizeQuestScene(scene.Scene),
+			LocalVideoAvailable: filters.availability == "local" || withLocalVideo[scene.ID],
+			Watched:             scene.IsWatched, InProgress: scene.InProgress, Hidden: scene.IsHidden,
 		})
 	}
 	resp.WriteEntity(page)
@@ -243,7 +254,7 @@ func questSceneSearch(term string) func(*gorm.DB) *gorm.DB {
 		return query.Where(fmt.Sprintf(`(%s OR %s OR EXISTS (
 				SELECT 1 FROM scene_cast JOIN actors ON actors.id = scene_cast.actor_id
 				WHERE scene_cast.scene_id = scenes.id AND %s
-			))`, matches("scenes.title"), matches("scenes.studio"), matches("actors.name")), term, term, term)
+			))`, matches("scenes.title"), matches(questCatalogStudio), matches("actors.name")), term, term, term)
 	}
 }
 
