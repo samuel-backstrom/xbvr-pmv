@@ -19,6 +19,13 @@ internal data class CatalogCriteria(
     val sort: CatalogSort = CatalogSort.RELEASE,
 )
 
+internal enum class SceneCardSize(val shorthand: String, val label: String, val columns: Int) {
+    SMALL("S", "Small cards", 4),
+    MEDIUM("M", "Medium cards", 3),
+    LARGE("L", "Large cards", 2),
+}
+
+
 internal data class CatalogLocation(
     val destination: CatalogDestination = CatalogDestination.SCENES,
     val offset: Int = 0,
@@ -28,6 +35,7 @@ internal data class CatalogLocation(
     val criteria: CatalogCriteria = CatalogCriteria(),
     val scrollY: Int = 0,
     val focusedSceneId: Long? = null,
+    val cardSize: SceneCardSize = SceneCardSize.MEDIUM,
 ) {
     val pageNumber: Int get() = previousOffsets.size + 1
     val query: String get() = criteria.query
@@ -35,7 +43,11 @@ internal data class CatalogLocation(
     fun open(target: CatalogDestination): CatalogLocation {
         if (target == destination) return this
         val ordinary = if (destination == CatalogDestination.SCENES) this else ordinaryCatalog ?: CatalogLocation()
-        return if (target == CatalogDestination.SCENES) ordinary else CatalogLocation(target, ordinaryCatalog = ordinary)
+        return if (target == CatalogDestination.SCENES) {
+            ordinary.copy(cardSize = cardSize)
+        } else {
+            CatalogLocation(target, ordinaryCatalog = ordinary, cardSize = cardSize)
+        }
     }
 
     fun withQuery(text: String): CatalogLocation = withCriteria(criteria.copy(query = text.trim()))
