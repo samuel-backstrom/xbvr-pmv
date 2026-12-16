@@ -1,4 +1,5 @@
 import { getFeaturedScene, isSaved, setFeaturedScene, toggleSaved } from './cinema.js';
+import { cancelPreview, pointAtPreview } from './preview.js';
 import { icon } from './icons.js';
 import { formatDuration } from './scenes.js';
 
@@ -43,15 +44,23 @@ export function createSceneCard(scene, { onPoint, onLeave } = {}) {
 
   const bookmark = card.querySelector('.scene-card-save');
   bookmark.setAttribute('aria-label', 'Watch Later for ' + scene.title);
-  bookmark.addEventListener('click', () => {
+  function stopPointing() {
     onLeave?.(scene, card);
+    cancelPreview(card);
+  }
+
+  bookmark.addEventListener('click', () => {
+    stopPointing();
     toggleSaved(scene.id);
   });
 
   card.addEventListener('pointerenter', event => {
-    if (event.pointerType === 'mouse' || event.pointerType === 'pen') onPoint?.(scene, card);
+    if (event.pointerType !== 'mouse' && event.pointerType !== 'pen') return;
+    onPoint?.(scene, card);
+    pointAtPreview(scene, card);
   });
-  card.addEventListener('pointerleave', () => onLeave?.(scene, card));
+  card.addEventListener('pointerleave', stopPointing);
+  card.addEventListener('pointercancel', stopPointing);
   updateSceneCard(card, scene);
   return card;
 }

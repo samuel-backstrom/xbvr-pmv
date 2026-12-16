@@ -1,4 +1,5 @@
 import { getFeaturedScene, getResults, setFeaturedScene } from './cinema.js';
+import { cancelPreview } from './preview.js';
 import { icon } from './icons.js';
 import { createSceneCard, updateSceneCard } from './scene-card.js';
 
@@ -82,6 +83,7 @@ function visibleAnchor() {
 
 size.addEventListener('change', () => {
   cancelPointing();
+  cancelPreview();
   const anchor = visibleAnchor()?.card;
   const previousY = anchor?.getBoundingClientRect().top;
   columns = columnsBySize[size.value];
