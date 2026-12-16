@@ -22,6 +22,7 @@ export function createSceneCard(scene, { onPoint, onLeave } = {}) {
 
   const open = card.querySelector('.scene-card-open');
   open.setAttribute('aria-label', 'Select ' + scene.title);
+  open.setAttribute('aria-haspopup', 'dialog');
   open.querySelector('img').src = scene.artwork;
   open.querySelector('.scene-card-title').textContent = scene.title;
   open.querySelector('.scene-card-duration').textContent = formatDuration(scene.duration);

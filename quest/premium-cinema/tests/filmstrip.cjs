@@ -31,13 +31,26 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
     await page.clock.runFor(225);
     assert.equal(await heading.textContent(), 'Fog at the Harbor');
     assert(await feature.getByText('Northbank Studio').isVisible());
+    assert.equal(await page.getByRole('dialog').count(), 0);
     assert.match(await feature.locator('.screen-art img').last().getAttribute('src'), /artwork-3/);
 
     await second.getByRole('button', { name: 'Watch Later for Paper Observatory' }).click();
     assert.equal(await heading.textContent(), 'Fog at the Harbor');
     assert.equal(await second.getByRole('button', { name: 'Watch Later for Paper Observatory' })
       .getAttribute('aria-pressed'), 'false');
-    await second.getByRole('button', { name: 'Select Paper Observatory' }).click();
+    const secondTrigger = second.getByRole('button', { name: 'Select Paper Observatory' });
+    await secondTrigger.click();
+    const details = page.getByRole('dialog', { name: 'Paper Observatory' });
+    await details.waitFor({ timeout: 2000 });
+    for (const value of [
+      'A handmade observatory model catches the last of the afternoon light.',
+      'Élodie Ångström, Samira Bell', 'Architecture, Experimental', '5 / 5', 'No local video files',
+    ]) {
+      assert(await details.getByText(value, { exact: true }).isVisible(), value);
+    }
+    assert(await details.getByText('Sample playback unavailable', { exact: true }).isVisible());
+    await details.getByRole('button', { name: 'Close details' }).click();
+    assert(await secondTrigger.evaluate(button => button === document.activeElement));
     assert.equal(await heading.textContent(), 'Paper Observatory');
     assert.equal(await feature.getByRole('button', { name: 'Play' }).count(), 0);
     const save = feature.getByRole('button', { name: 'Watch Later' });
@@ -63,7 +76,11 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
       const track = button.closest('.filmstrip-track').getBoundingClientRect();
       return bounds.left >= track.left && bounds.right <= track.right;
     }));
+    const scrollBefore = await last.evaluate(button => button.closest('.filmstrip-track').scrollLeft);
     await last.click();
+    await page.keyboard.press('Escape');
+    await page.getByRole('dialog').waitFor({ state: 'hidden' });
+    assert.equal(await last.evaluate(button => button.closest('.filmstrip-track').scrollLeft), scrollBefore);
     assert.equal(await heading.textContent(), 'North at Noon · Night Study');
     assert(await previous.isEnabled());
 
