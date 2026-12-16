@@ -103,6 +103,19 @@ function scrollDown(page) {
     await feature.locator('video').waitFor({ state: 'detached' });
     assert.equal(await screenPreview.count(), 0);
     assert(await feature.locator('.screen-art img').isVisible());
+
+    await page.unroute('**/assets/prism-motion-study.*');
+    await page.goto(url);
+    await page.mouse.move(0, 0);
+    await first.hover();
+    await page.clock.runFor(2000);
+    await screenPreview.waitFor({ timeout: 3000 });
+    await first.getByRole('button', { name: 'Select Prism Motion Study' })
+      .evaluate(button => button.click());
+    assert(await page.getByRole('dialog', { name: 'Prism Motion Study' }).isVisible());
+    assert.equal(await screenPreview.count(), 0);
+    await page.clock.runFor(2100);
+    assert.equal(await screenPreview.count(), 0);
   } finally {
     await browser.close();
   }
