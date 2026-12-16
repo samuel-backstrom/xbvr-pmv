@@ -106,7 +106,7 @@ window.addEventListener('scroll', () => {
 }, { passive: true });
 
 window.addEventListener('scrollend', () => {
-  if (gallery.hidden || header.getBoundingClientRect().top > 11) return;
+  if (gallery.hidden || document.querySelector(':modal') || header.getBoundingClientRect().top > 11) return;
   const anchor = visibleAnchor();
   if (anchor) setFeaturedScene(anchor.scene);
 });
