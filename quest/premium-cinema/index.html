@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Premium Cinema</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="cinema.css">
+  <link rel="stylesheet" href="scene-card.css">
+  <link rel="stylesheet" href="filmstrip.css">
+  <link rel="stylesheet" href="dock.css">
+  <link rel="stylesheet" href="gallery.css">
+  <link rel="stylesheet" href="scene-details.css">
+</head>
+<body>
+  <div class="ambient" aria-hidden="true" data-ambient></div>
+  <nav class="destination-dock" aria-label="Library destinations" data-dock></nav>
+  <main class="library">
+    <section class="cinema" aria-label="Featured scene" data-cinema tabindex="-1">
+      <div class="screen" data-screen>
+        <div class="screen-art" aria-hidden="true" data-artwork></div>
+      </div>
+      <div class="feature" data-feature>
+        <div class="feature-text" data-feature-text></div>
+        <template data-feature-copy>
+          <div>
+            <h1 data-title></h1>
+            <ul class="metadata" aria-label="Scene metadata"></ul>
+          </div>
+        </template>
+        <div class="feature-actions">
+          <button type="button" class="button button-primary" data-play>Play</button>
+          <button type="button" class="button" aria-pressed="false" data-save>Watch Later</button>
+        </div>
+      </div>
+      <div class="cinema-empty">
+        <p data-cinema-empty role="status" hidden></p>
+        <button type="button" class="button" data-criteria-reset hidden>Reset search and filters</button>
+      </div>
+    </section>
+    <ul class="criteria-summary" aria-label="Active criteria" data-criteria-summary hidden></ul>
+    <section class="filmstrip" aria-label="Filmstrip" data-filmstrip>
+      <button type="button" class="button filmstrip-step" aria-label="Previous scenes" data-filmstrip-previous></button>
+      <div class="filmstrip-track"></div>
+      <button type="button" class="button filmstrip-step" aria-label="Next scenes" data-filmstrip-next></button>
+    </section>
+    <section class="gallery" aria-labelledby="gallery-title" data-gallery hidden>
+      <header class="gallery-header">
+        <h2 id="gallery-title">Scene gallery</h2>
+        <label class="gallery-size">
+          Card size
+          <select class="button" data-gallery-size>
+            <option value="small">Small</option>
+            <option value="medium" selected>Medium</option>
+            <option value="large">Large</option>
+          </select>
+        </label>
+      </header>
+      <div class="gallery-track">
+        <div class="gallery-grid" data-gallery-grid></div>
+      </div>
+      <div data-gallery-end aria-hidden="true"></div>
+    </section>
+    <button class="button gallery-top" type="button" data-gallery-top hidden>Back to top</button>
+  </main>
+
+  <dialog class="scene-details" aria-labelledby="scene-details-title" data-scene-details>
+    <header class="dialog-header">
+      <h2 id="scene-details-title"></h2>
+      <button type="button" class="button" data-close-details autofocus>Close details</button>
+    </header>
+    <div class="scene-details-content">
+      <img class="scene-details-art" alt="">
+      <div>
+        <p data-scene-description></p>
+        <dl class="scene-details-metadata">
+          <dt>Performers</dt>
+          <dd data-scene-performers></dd>
+          <dt>Tags</dt>
+          <dd data-scene-tags></dd>
+          <dt>Rating</dt>
+          <dd data-scene-rating></dd>
+          <dt>Video files</dt>
+          <dd data-scene-files></dd>
+        </dl>
+        <button type="button" class="button button-primary" data-play-sample>Play sample</button>
+        <p data-sample-unavailable hidden>Sample playback unavailable</p>
+      </div>
+    </div>
+  </dialog>
+  <dialog class="playback" aria-labelledby="playback-title" data-playback>
+    <header class="dialog-header">
+      <h2 id="playback-title"></h2>
+      <button type="button" class="button" data-close-playback>Close playback</button>
+    </header>
+    <video controls playsinline preload="none"></video>
+    <p data-playback-error role="status" hidden>Sample playback is unavailable.</p>
+  </dialog>
+  <script type="module" src="cinema.js"></script>
+  <script type="module" src="filmstrip.js"></script>
+  <script type="module" src="dock.js"></script>
+  <script type="module" src="gallery.js"></script>
+  <script type="module" src="scene-details.js"></script>
+</body>
+</html>

@@ -1,0 +1,38 @@
+.filmstrip {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: clamp(4px, 1vw, 14px);
+  margin-block-start: 14px;
+}
+
+.filmstrip-track {
+  position: relative;
+  display: flex;
+  gap: clamp(10px, 1.2vw, 20px);
+  min-width: 0;
+  padding: 10px 5px 34px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+  scroll-behavior: smooth;
+}
+
+.filmstrip-track .scene-card {
+  flex: 0 0 clamp(130px, 16%, 225px);
+  transform: perspective(750px) rotateY(var(--tilt, 0deg)) translateY(var(--dip, 0px));
+}
+
+.filmstrip-track .scene-card-art { filter: brightness(.8); }
+
+.filmstrip-track .scene-card:hover .scene-card-art,
+.filmstrip-track .scene-card:focus-within .scene-card-art,
+.filmstrip-track [aria-current="true"] .scene-card-art { filter: none; }
+
+.filmstrip-step {
+  width: 36px;
+  min-height: 36px;
+  padding: 0;
+}
+
+.filmstrip-step:disabled { opacity: .35; }
