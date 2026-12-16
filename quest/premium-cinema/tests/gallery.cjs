@@ -1,0 +1,82 @@
+const assert = require('node:assert/strict');
+const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
+
+(async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' });
+    await page.goto(process.argv[2] || 'http://127.0.0.1:8123/');
+    const gallery = page.getByRole('region', { name: 'Scene gallery' });
+    const cards = gallery.getByRole('article');
+    const screen = page.locator('[data-screen]');
+    const startingY = (await screen.boundingBox()).y;
+
+    await gallery.waitFor({ timeout: 2000 });
+    const initialCount = await cards.count();
+    assert(initialCount > 0 && initialCount < 72);
+    await page.mouse.move(900, 688);
+    await page.mouse.wheel(0, 770);
+    await page.waitForFunction(y => scrollY > y, startingY);
+    assert((await screen.boundingBox()).y < startingY);
+    assert(await page.locator('[data-ambient] img').isVisible());
+
+    for (let tries = 0; tries < 10 && await cards.count() < 72; tries++) {
+      const count = await cards.count();
+      await page.keyboard.press('End');
+      await page.waitForFunction(previous =>
+        document.querySelectorAll('[data-gallery] article').length > previous, count);
+    }
+    const ids = await cards.evaluateAll(entries => entries.map(card => Number(card.dataset.sceneId)));
+    const expected = Array.from({ length: 78 }, (_, index) => index + 1).filter(id => id % 13 !== 0);
+    assert.deepEqual(ids, expected);
+    await page.keyboard.press('End');
+    assert.equal(await cards.count(), 72);
+
+    const deep = gallery.getByRole('article', { name: 'Paper Observatory · Quiet Hours', exact: true });
+    const sceneName = await deep.getAttribute('aria-label');
+    await deep.evaluate(async card => {
+      card.scrollIntoView({ block: 'center' });
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    });
+    await deep.hover();
+    const featured = page.getByRole('region', { name: 'Featured scene' }).getByRole('heading');
+    await page.waitForFunction(title => document.querySelector('[data-title]').textContent === title, sceneName, { timeout: 5000 });
+    const size = gallery.getByLabel('Card size');
+    for (const [label, columns] of [['Medium', 5], ['Small', 7], ['Large', 3]]) {
+      await size.selectOption({ label });
+      assert.equal(await gallery.locator('[data-gallery-grid]').evaluate(grid =>
+        getComputedStyle(grid).gridTemplateColumns.split(' ').length), columns);
+      const bounds = await deep.boundingBox();
+      assert(bounds.y >= 0 && bounds.y + bounds.height <= 900);
+    }
+
+    assert(await deep.getByText('8:00', { exact: true }).isVisible());
+    assert.equal(await deep.getByRole('img', { name: 'Local video' }).count(), 0);
+    const local = gallery.getByRole('article', { name: 'Prism Motion Study', exact: true });
+    assert.equal(await local.getByRole('img', { name: 'Local video' }).count(), 1);
+    const bookmark = deep.getByRole('button', { name: 'Watch Later for ' + sceneName });
+    await bookmark.click();
+    assert.equal(await bookmark.getAttribute('aria-pressed'), 'true');
+    const strip = page.getByRole('region', { name: 'Filmstrip' });
+    assert.equal(await strip.getByRole('button', { name: 'Watch Later for ' + sceneName })
+      .getAttribute('aria-pressed'), 'true');
+
+    await page.getByRole('button', { name: 'Back to top' }).click();
+    assert.equal(await page.evaluate(() => scrollY), 0);
+    assert.equal(await featured.textContent(), sceneName);
+    const featuredCard = strip.getByRole('button', { name: 'Select ' + sceneName });
+    assert.equal(await featuredCard.getAttribute('aria-current'), 'true');
+    assert(await featuredCard.evaluate(button => {
+      const bounds = button.getBoundingClientRect();
+      const track = button.closest('.filmstrip-track').getBoundingClientRect();
+      return bounds.left >= track.left && bounds.right <= track.right;
+    }));
+    assert.equal(await size.inputValue(), 'large');
+    assert.equal(await cards.count(), 72);
+  } finally {
+    await browser.close();
+  }
+})().catch(error => {
+  console.error(error);
+  process.exitCode = 1;
+});

@@ -10,12 +10,13 @@
   <link rel="stylesheet" href="scene-card.css">
   <link rel="stylesheet" href="filmstrip.css">
   <link rel="stylesheet" href="dock.css">
+  <link rel="stylesheet" href="gallery.css">
 </head>
 <body>
   <div class="ambient" aria-hidden="true" data-ambient></div>
   <nav class="destination-dock" aria-label="Library destinations" data-dock></nav>
   <main class="library">
-    <section class="cinema" aria-label="Featured scene" data-cinema>
+    <section class="cinema" aria-label="Featured scene" data-cinema tabindex="-1">
       <div class="screen" data-screen>
         <div class="screen-art" aria-hidden="true" data-artwork></div>
       </div>
@@ -34,7 +35,24 @@
       <div class="filmstrip-track"></div>
       <button type="button" class="button filmstrip-step" aria-label="Next scenes" data-filmstrip-next></button>
     </section>
-    <div data-gallery></div>
+    <section class="gallery" aria-labelledby="gallery-title" data-gallery hidden>
+      <header class="gallery-header">
+        <h2 id="gallery-title">Scene gallery</h2>
+        <label class="gallery-size">
+          Card size
+          <select class="button" data-gallery-size>
+            <option value="small">Small</option>
+            <option value="medium" selected>Medium</option>
+            <option value="large">Large</option>
+          </select>
+        </label>
+      </header>
+      <div class="gallery-track">
+        <div class="gallery-grid" data-gallery-grid></div>
+      </div>
+      <div data-gallery-end aria-hidden="true"></div>
+    </section>
+    <button class="button gallery-top" type="button" data-gallery-top hidden>Back to top</button>
   </main>
 
   <dialog class="playback" aria-labelledby="playback-title" data-playback>
@@ -48,5 +66,6 @@
   <script type="module" src="cinema.js"></script>
   <script type="module" src="filmstrip.js"></script>
   <script type="module" src="dock.js"></script>
+  <script type="module" src="gallery.js"></script>
 </body>
 </html>

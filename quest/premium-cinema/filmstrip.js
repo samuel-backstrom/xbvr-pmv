@@ -1,4 +1,4 @@
-import { getResults, setFeaturedScene } from './cinema.js';
+import { getFeaturedScene, getResults, setFeaturedScene } from './cinema.js';
 import { icon } from './icons.js';
 import { createSceneCard, updateSceneCard } from './scene-card.js';
 
@@ -73,6 +73,17 @@ next.addEventListener('click', () => step(1));
 document.addEventListener('cinema:results', render);
 document.addEventListener('cinema:featured', updateCards);
 document.addEventListener('cinema:bookmark', updateCards);
+document.addEventListener('cinema:backtotop', () => {
+  cancelPointing();
+  const selected = cards.find(({ scene }) => scene === getFeaturedScene())?.card;
+  if (selected) {
+    track.scrollTo({
+      left: selected.offsetLeft + (selected.offsetWidth - track.clientWidth) / 2,
+      behavior: 'instant',
+    });
+  }
+});
+window.addEventListener('scroll', cancelPointing, { passive: true });
 document.addEventListener('cinema:sceneopen', cancelPointing);
 document.addEventListener('cinema:playbackstart', cancelPointing);
 new ResizeObserver(updateCurve).observe(track);
