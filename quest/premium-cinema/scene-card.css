@@ -77,3 +77,10 @@
 .scene-card-save .icon { width: 16px; height: 16px; }
 .scene-card-save:hover { border-color: var(--accent); }
 .scene-card-save[aria-pressed="true"] { color: #281c12; background: var(--accent); }
+
+.scene-card-open > .scene-preview {
+  inset: 1px;
+  width: calc(100% - 2px);
+  height: calc(100% - 2px);
+  border-radius: 6px;
+}
