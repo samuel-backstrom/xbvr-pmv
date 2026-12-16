@@ -7,6 +7,8 @@
   <title>Premium Cinema</title>
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="cinema.css">
+  <link rel="stylesheet" href="scene-card.css">
+  <link rel="stylesheet" href="filmstrip.css">
 </head>
 <body>
   <div class="ambient" aria-hidden="true" data-ambient></div>
@@ -26,7 +28,11 @@
       </div>
       <p class="cinema-empty" data-cinema-empty hidden></p>
     </section>
-    <div data-filmstrip></div>
+    <section class="filmstrip" aria-label="Filmstrip" data-filmstrip>
+      <button type="button" class="button filmstrip-step" aria-label="Previous scenes" data-filmstrip-previous></button>
+      <div class="filmstrip-track"></div>
+      <button type="button" class="button filmstrip-step" aria-label="Next scenes" data-filmstrip-next></button>
+    </section>
     <div data-gallery></div>
   </main>
 
@@ -39,5 +45,6 @@
     <p data-playback-error role="status" hidden>Sample playback is unavailable.</p>
   </dialog>
   <script type="module" src="cinema.js"></script>
+  <script type="module" src="filmstrip.js"></script>
 </body>
 </html>

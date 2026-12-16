@@ -1,0 +1,79 @@
+.scene-card {
+  position: relative;
+  min-width: 0;
+  aspect-ratio: 1.77;
+  border-radius: 7px;
+  background: #100d0e;
+  box-shadow: 0 8px 24px #0008;
+}
+
+.scene-card-open {
+  display: block;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid #fff4;
+  border-radius: inherit;
+  background: transparent;
+  text-align: left;
+}
+
+.scene-card:hover .scene-card-open,
+.scene-card-open[aria-current="true"],
+.scene-card:focus-within .scene-card-open {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent), 0 0 26px #eaba6b44;
+}
+
+.scene-card-art {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.scene-card-caption {
+  position: absolute;
+  inset: auto 1px 1px;
+  display: grid;
+  padding: 20px 10px 6px;
+  border-radius: 0 0 6px 6px;
+  background: linear-gradient(transparent, #090709e8 55%, #090709f8);
+  text-shadow: 0 1px 3px #000;
+}
+
+.scene-card-title {
+  overflow: hidden;
+  font-size: .82rem;
+  font-weight: 650;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.scene-card-meta {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--muted);
+  font-size: .73rem;
+}
+
+.scene-card-meta .icon { width: 15px; height: 15px; }
+
+.scene-card-save {
+  position: absolute;
+  inset: 5px 5px auto auto;
+  display: grid;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  place-items: center;
+  border: 1px solid #fff4;
+  border-radius: 50%;
+  background: #110d0ce8;
+}
+
+.scene-card-save .icon { width: 16px; height: 16px; }
+.scene-card-save:hover { border-color: var(--accent); }
+.scene-card-save[aria-pressed="true"] { color: #281c12; background: var(--accent); }
