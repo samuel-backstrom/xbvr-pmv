@@ -97,6 +97,24 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
     assert.equal(await firstTitle(), 'Dock Lights · Night Study');
     await page.getByRole('button', { name: 'Close sort' }).click();
     assert.equal(await firstTitle(), 'Dock Lights · Night Study');
+
+    const filteredScene = 'Dock Lights · Night Study';
+    await gallery.getByRole('button', { name: 'Select ' + filteredScene, exact: true }).click();
+    const details = page.getByRole('dialog', { name: filteredScene });
+    await details.getByRole('button', { name: 'Play sample' }).click();
+    const closePlayback = page.getByRole('button', { name: 'Close playback' });
+    await closePlayback.waitFor({ timeout: 2000 });
+    await page.waitForFunction(() => document.querySelector('[data-playback] video').currentTime > 0);
+    await closePlayback.click();
+    await details.getByRole('button', { name: 'Close details' }).click();
+    assert.equal(await cards.count(), 2);
+    assert.equal(await firstTitle(), filteredScene);
+    await search.click();
+    assert.equal(await query.inputValue(), 'Night Study');
+    await filters.click();
+    assert.equal(await panel.getByLabel('Studio').locator('option:checked').textContent(), 'Northbank Studio');
+    await sort.click();
+    assert.equal(await ordering.locator('option:checked').textContent(), 'Title A–Z');
   } finally {
     await browser.close();
   }
