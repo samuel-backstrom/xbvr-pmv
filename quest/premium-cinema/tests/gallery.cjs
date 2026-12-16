@@ -73,6 +73,35 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
     }));
     assert.equal(await size.inputValue(), 'large');
     assert.equal(await cards.count(), 72);
+
+    const playable = 'Prism Motion Study · Quiet Hours';
+    const trigger = gallery.getByRole('button', { name: 'Select ' + playable });
+    await trigger.evaluate(button => button.scrollIntoView({ block: 'center' }));
+    const savedY = await page.evaluate(() => scrollY);
+    assert(savedY > 2000);
+    await trigger.click();
+    const details = page.getByRole('dialog', { name: playable });
+    await details.waitFor({ timeout: 2000 });
+    assert(await details.getByText('Prism Motion Study.webm', { exact: true }).isVisible());
+    assert.match(await details.locator('img').getAttribute('src'), /artwork-1\.webp$/);
+    await page.mouse.move(50, 700);
+    await page.mouse.wheel(0, -630);
+    await details.getByRole('button', { name: 'Play sample' }).click();
+    const playback = page.getByRole('dialog').filter({
+      has: page.getByRole('button', { name: 'Close playback' }),
+    });
+    await playback.waitFor({ timeout: 2000 });
+    await page.waitForFunction(() => document.querySelector('[data-playback] video').currentTime > 0);
+    await playback.getByRole('button', { name: 'Close playback' }).click();
+    assert(await details.getByRole('button', { name: 'Play sample' }).isVisible());
+    assert.equal(await page.evaluate(() => scrollY), savedY);
+    await details.getByRole('button', { name: 'Close details' }).click();
+    assert.equal(await page.evaluate(() => scrollY), savedY);
+    assert.equal(await featured.textContent(), playable);
+    assert.equal(await trigger.getAttribute('aria-current'), 'true');
+    assert(await trigger.evaluate(button => button === document.activeElement));
+    assert.equal(await size.inputValue(), 'large');
+    assert.equal(await cards.count(), 72);
   } finally {
     await browser.close();
   }

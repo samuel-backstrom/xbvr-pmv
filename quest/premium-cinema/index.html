@@ -11,6 +11,7 @@
   <link rel="stylesheet" href="filmstrip.css">
   <link rel="stylesheet" href="dock.css">
   <link rel="stylesheet" href="gallery.css">
+  <link rel="stylesheet" href="scene-details.css">
 </head>
 <body>
   <div class="ambient" aria-hidden="true" data-ambient></div>
@@ -55,6 +56,30 @@
     <button class="button gallery-top" type="button" data-gallery-top hidden>Back to top</button>
   </main>
 
+  <dialog class="scene-details" aria-labelledby="scene-details-title" data-scene-details>
+    <header class="dialog-header">
+      <h2 id="scene-details-title"></h2>
+      <button type="button" class="button" data-close-details autofocus>Close details</button>
+    </header>
+    <div class="scene-details-content">
+      <img class="scene-details-art" alt="">
+      <div>
+        <p data-scene-description></p>
+        <dl class="scene-details-metadata">
+          <dt>Performers</dt>
+          <dd data-scene-performers></dd>
+          <dt>Tags</dt>
+          <dd data-scene-tags></dd>
+          <dt>Rating</dt>
+          <dd data-scene-rating></dd>
+          <dt>Video files</dt>
+          <dd data-scene-files></dd>
+        </dl>
+        <button type="button" class="button button-primary" data-play-sample>Play sample</button>
+        <p data-sample-unavailable hidden>Sample playback unavailable</p>
+      </div>
+    </div>
+  </dialog>
   <dialog class="playback" aria-labelledby="playback-title" data-playback>
     <header class="dialog-header">
       <h2 id="playback-title"></h2>
@@ -67,5 +92,6 @@
   <script type="module" src="filmstrip.js"></script>
   <script type="module" src="dock.js"></script>
   <script type="module" src="gallery.js"></script>
+  <script type="module" src="scene-details.js"></script>
 </body>
 </html>
