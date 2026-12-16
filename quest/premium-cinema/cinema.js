@@ -84,7 +84,11 @@ function updateArtwork(container, src) {
 function renderFeatured() {
   feature.hidden = !featured;
   empty.hidden = Boolean(featured);
-  if (!featured) return;
+  if (!featured) {
+    artwork.replaceChildren();
+    ambient.replaceChildren();
+    return;
+  }
 
   title.textContent = featured.title;
   const release = dateFormatter.format(new Date(featured.releaseDate));

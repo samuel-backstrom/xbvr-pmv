@@ -7,10 +7,11 @@
   <title>Premium Cinema</title>
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="cinema.css">
+  <link rel="stylesheet" href="dock.css">
 </head>
 <body>
   <div class="ambient" aria-hidden="true" data-ambient></div>
-  <div data-dock></div>
+  <nav class="destination-dock" aria-label="Library destinations" data-dock></nav>
   <main class="library">
     <section class="cinema" aria-label="Featured scene" data-cinema>
       <div class="screen" data-screen>
@@ -24,7 +25,7 @@
           <button type="button" class="button" aria-pressed="false" data-save>Watch Later</button>
         </div>
       </div>
-      <p class="cinema-empty" data-cinema-empty hidden></p>
+      <p class="cinema-empty" data-cinema-empty role="status" hidden></p>
     </section>
     <div data-filmstrip></div>
     <div data-gallery></div>
@@ -39,5 +40,6 @@
     <p data-playback-error role="status" hidden>Sample playback is unavailable.</p>
   </dialog>
   <script type="module" src="cinema.js"></script>
+  <script type="module" src="dock.js"></script>
 </body>
 </html>

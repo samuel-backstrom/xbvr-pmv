@@ -19,7 +19,7 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
     for (const metadata of ['Quasarvine Studio', 'Élodie Ångström', 'Jan 3, 2026', '1:30']) {
       assert(await page.getByText(metadata, { exact: true }).isVisible(), metadata);
     }
-    const save = page.getByRole('button', { name: 'Watch Later', exact: true });
+    const save = page.getByRole('region', { name: 'Featured scene' }).getByRole('button', { name: 'Watch Later', exact: true });
     assert.equal(await save.getAttribute('aria-pressed'), 'false');
     await save.click();
     assert.equal(await save.getAttribute('aria-pressed'), 'true');
