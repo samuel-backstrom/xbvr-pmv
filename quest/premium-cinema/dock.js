@@ -1,6 +1,7 @@
-import { isSaved, setResults } from './cinema.js';
+import { isSaved, setFeaturedScene, setResults } from './cinema.js';
 import { icon } from './icons.js';
 import { scenes } from './scenes.js';
+import { createSceneCriteria } from './scene-criteria.js';
 
 const destinations = {
   scenes: {
@@ -42,7 +43,15 @@ export function getDestinationScenes() {
 }
 
 function showDestination() {
-  setResults(getDestinationScenes(), { emptyMessage: destinations[destination].emptyMessage });
+  const source = getDestinationScenes();
+  const next = destination === 'scenes' ? criteria.apply(source) : source;
+  const noMatches = destination === 'scenes' && criteria.isNarrowed() && next.length === 0;
+  setResults(next, {
+    emptyMessage: noMatches ? 'No scenes match your criteria.' : destinations[destination].emptyMessage,
+    keepBackdrop: noMatches,
+  });
+  criteria.showRecovery(noMatches);
+  return next;
 }
 
 function selectDestination(next) {
@@ -50,6 +59,7 @@ function selectDestination(next) {
   buttons.get(destination).removeAttribute('aria-current');
   destination = next;
   buttons.get(destination).setAttribute('aria-current', 'true');
+  criteria.setVisible(destination === 'scenes');
   showDestination();
   document.dispatchEvent(new CustomEvent('cinema:destination', { detail: { destination } }));
 }
@@ -67,6 +77,14 @@ for (const [id, entry] of Object.entries(destinations)) {
 
 buttons.get(destination).setAttribute('aria-current', 'true');
 
+const criteria = createSceneCriteria(dock, () => {
+  const next = showDestination();
+  setFeaturedScene(next[0] ?? null);
+});
+showDestination();
+
 document.addEventListener('cinema:bookmark', () => {
-  if (destination === 'watch-later') showDestination();
+  if (destination === 'watch-later' || (destination === 'scenes' && criteria.usesBookmarks())) {
+    showDestination();
+  }
 });

@@ -31,19 +31,19 @@ export function getFeaturedScene() {
   return featured;
 }
 
-export function setResults(next, { emptyMessage = 'No scenes to show.' } = {}) {
+export function setResults(next, { emptyMessage = 'No scenes to show.', keepBackdrop = false } = {}) {
   results = next;
   empty.textContent = emptyMessage;
   if (!results.includes(featured)) {
-    setFeaturedScene(results[0] ?? null);
+    setFeaturedScene(results[0] ?? null, { keepBackdrop });
   }
   notify('results', { scenes: results });
 }
 
-export function setFeaturedScene(scene) {
+export function setFeaturedScene(scene, { keepBackdrop = false } = {}) {
   if (scene === featured || (scene && !results.includes(scene))) return;
   featured = scene;
-  renderFeatured();
+  renderFeatured(keepBackdrop);
   notify('featured', { scene });
 }
 
@@ -81,12 +81,14 @@ function updateArtwork(container, src) {
   }
 }
 
-function renderFeatured() {
+function renderFeatured(keepBackdrop = false) {
   feature.hidden = !featured;
   empty.hidden = Boolean(featured);
   if (!featured) {
-    artwork.replaceChildren();
-    ambient.replaceChildren();
+    if (!keepBackdrop) {
+      artwork.replaceChildren();
+      ambient.replaceChildren();
+    }
     return;
   }
 
