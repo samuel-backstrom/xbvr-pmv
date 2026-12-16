@@ -51,9 +51,10 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
     const previous = filmstrip.getByRole('button', { name: 'Previous scenes' });
     const next = filmstrip.getByRole('button', { name: 'Next scenes' });
     assert(await previous.isDisabled());
+    const nextBounds = await next.boundingBox();
     for (let steps = 0; steps < 25 && await next.isEnabled(); steps++) {
-      await next.click();
-      await page.clock.runFor(600);
+      await page.mouse.click(nextBounds.x + nextBounds.width / 2, nextBounds.y + nextBounds.height / 2);
+      await page.clock.runFor(100);
     }
     assert(await next.isDisabled());
     const last = filmstrip.getByRole('button', { name: 'Select North at Noon · Night Study' });
