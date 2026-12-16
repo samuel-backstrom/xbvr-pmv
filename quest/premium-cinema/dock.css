@@ -1,0 +1,65 @@
+.destination-dock {
+  --dock-width: 56px;
+  position: fixed;
+  z-index: 4;
+  inset-block-start: max(12px, calc(min(36vh, 360px) - 100px));
+  inset-inline-start: clamp(8px, 1.15vw, 22px);
+  display: grid;
+  gap: 5px;
+  inline-size: var(--dock-width);
+  padding: 5px;
+  border: 1px solid #e8c59133;
+  border-radius: 16px;
+  background: #151211fa;
+  box-shadow: 0 12px 30px #0008;
+  transition: inline-size .22s ease;
+}
+
+.destination-dock:is(:hover, :has(:focus-visible)) {
+  inline-size: 198px;
+}
+
+.dock-button {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-inline-size: 0;
+  min-block-size: 44px;
+  padding: 0 11px;
+  overflow: hidden;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  color: var(--muted);
+  background: transparent;
+  text-align: start;
+  font-size: .85rem;
+  font-weight: 650;
+  white-space: nowrap;
+  transition: background-color .18s, border-color .18s, color .18s;
+}
+
+.dock-button:focus-visible {
+  outline-offset: -2px;
+}
+
+.dock-button:hover {
+  background: #33261c;
+  color: var(--ink);
+}
+
+.dock-button[aria-current="true"] {
+  border-color: #e8c59142;
+  color: var(--accent);
+  background: #ffe3af1a;
+}
+
+.dock-label {
+  opacity: 0;
+  transition: opacity .12s ease;
+}
+
+.destination-dock:is(:hover, :has(:focus-visible)) .dock-label {
+  opacity: 1;
+  transition-delay: .08s;
+}
