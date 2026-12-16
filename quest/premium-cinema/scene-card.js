@@ -3,7 +3,18 @@ import { cancelPreview, pointAtPreview } from './preview.js';
 import { icon } from './icons.js';
 import { formatDuration } from './scenes.js';
 
-export function createSceneCard(scene, { onPoint, onLeave } = {}) {
+let pointTimer;
+
+export function cancelScenePointing() {
+  clearTimeout(pointTimer);
+}
+
+window.addEventListener('scroll', cancelScenePointing, { passive: true, capture: true });
+for (const name of ['results', 'backtotop', 'sceneopen', 'playbackstart']) {
+  document.addEventListener(`cinema:${name}`, cancelScenePointing);
+}
+
+export function createSceneCard(scene) {
   const card = document.createElement('article');
   card.className = 'scene-card';
   card.dataset.sceneId = scene.id;
@@ -46,7 +57,7 @@ export function createSceneCard(scene, { onPoint, onLeave } = {}) {
   const bookmark = card.querySelector('.scene-card-save');
   bookmark.setAttribute('aria-label', 'Watch Later for ' + scene.title);
   function stopPointing() {
-    onLeave?.(scene, card);
+    cancelScenePointing();
     cancelPreview(card);
   }
 
@@ -57,7 +68,8 @@ export function createSceneCard(scene, { onPoint, onLeave } = {}) {
 
   card.addEventListener('pointerenter', event => {
     if (event.pointerType !== 'mouse' && event.pointerType !== 'pen') return;
-    onPoint?.(scene, card);
+    cancelScenePointing();
+    pointTimer = setTimeout(() => setFeaturedScene(scene), 400);
     pointAtPreview(scene, card);
   });
   card.addEventListener('pointerleave', stopPointing);

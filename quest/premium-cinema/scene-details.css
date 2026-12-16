@@ -1,6 +1,3 @@
-:root { scrollbar-gutter: stable; }
-:root:has(.scene-details[open]) { overflow: hidden; }
-
 .scene-details {
   width: min(840px, 91vw);
   max-height: 88dvh;

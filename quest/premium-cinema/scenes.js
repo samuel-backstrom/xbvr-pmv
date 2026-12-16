@@ -1,3 +1,7 @@
+export function isInProgress(scene) {
+  return !scene.watched && scene.progress > 0 && scene.progress < scene.duration;
+}
+
 const sampleVideo = 'assets/prism-motion-study.webm';
 
 const studies = [

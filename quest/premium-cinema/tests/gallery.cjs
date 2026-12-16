@@ -30,12 +30,16 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
     const expected = Array.from({ length: 78 }, (_, index) => index + 1).filter(id => id % 13 !== 0);
     assert.deepEqual(ids, expected);
     await page.keyboard.press('End');
+    await page.waitForFunction(() => {
+      const root = document.documentElement;
+      return Math.abs(root.scrollHeight - root.clientHeight - scrollY) <= 1;
+    });
     assert.equal(await cards.count(), 72);
 
     const deep = gallery.getByRole('article', { name: 'Paper Observatory · Quiet Hours', exact: true });
     const sceneName = await deep.getAttribute('aria-label');
     await deep.evaluate(async card => {
-      card.scrollIntoView({ block: 'center' });
+      card.scrollIntoView({ block: 'center', behavior: 'instant' });
       await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     });
     await deep.hover();

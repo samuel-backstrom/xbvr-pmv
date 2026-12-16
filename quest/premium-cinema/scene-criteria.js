@@ -1,5 +1,5 @@
 import { isSaved } from './cinema.js';
-import { scenes } from './scenes.js';
+import { isInProgress, scenes } from './scenes.js';
 import { icon } from './icons.js';
 
 function normalize(text) {
@@ -13,8 +13,7 @@ const unique = values => [...new Set(values)].sort((a, b) => a.localeCompare(b))
 const booleanFilters = [
   ['Availability', 'Has local video', 'No local video', scene => scene.localFiles.length > 0],
   ['Watched', 'Watched', 'Unwatched', scene => scene.watched],
-  ['In Progress', 'In progress', 'Not in progress', scene => !scene.watched && scene.progress > 0 && scene.progress < scene.duration],
-  ['Watch Later', 'Saved', 'Not saved', scene => isSaved(scene.id)],
+  ['In Progress', 'In progress', 'Not in progress', isInProgress],
 ];
 
 const sortOptions = [
@@ -25,6 +24,7 @@ const sortOptions = [
 ];
 
 export function createSceneCriteria(dock, onChange) {
+  const summary = document.querySelector('[data-criteria-summary]');
   const recovery = document.querySelector('[data-criteria-reset]');
   const tools = document.createElement('div');
   tools.className = 'criteria-tools';
@@ -54,6 +54,11 @@ export function createSceneCriteria(dock, onChange) {
     ...addSelect(filters.panel, label, [[yes, positive], [no, negative]]),
     includes: (scene, value) => matches(scene) === (value === yes),
   }));
+  const watchLater = addSelect(filters.panel, 'Watch Later', [[yes, 'Saved'], [no, 'Not saved']]);
+  selectFilters.push({
+    ...watchLater,
+    includes: (scene, value) => isSaved(scene.id) === (value === yes),
+  });
   const studios = unique(scenes.map(scene => scene.studio));
   selectFilters.push({
     ...addSelect(filters.panel, 'Studio', studios.map(studio => [studio, studio])),
@@ -98,6 +103,15 @@ export function createSceneCriteria(dock, onChange) {
     const sortLabel = order.selectedOptions[0].textContent;
     sort.button.setAttribute('aria-description', sortLabel);
     sort.button.toggleAttribute('data-active', order.selectedIndex > 0);
+    const values = [...active];
+    if (query) values.unshift(`Search: ${query}`);
+    if (values.length || order.selectedIndex > 0) values.push(`Sort: ${sortLabel}`);
+    summary.replaceChildren(...values.map(value => {
+      const item = document.createElement('li');
+      item.textContent = value;
+      return item;
+    }));
+    summary.hidden = tools.hidden || values.length === 0;
     clearSearch.disabled = !query;
     clearFilters.disabled = active.length === 0;
   }
@@ -136,9 +150,10 @@ export function createSceneCriteria(dock, onChange) {
   return {
     apply,
     isNarrowed,
-    usesBookmarks: () => Boolean(selectFilters[3].select.value),
+    usesBookmarks: () => Boolean(watchLater.select.value),
     setVisible(visible) {
       tools.hidden = !visible;
+      summary.hidden = !visible || !summary.childElementCount;
       if (!visible) panels.forEach(control => control.setOpen(false));
     },
     showRecovery(visible) {

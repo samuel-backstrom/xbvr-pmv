@@ -4,8 +4,8 @@ import { formatDuration, scenes } from './scenes.js';
 const ambient = document.querySelector('[data-ambient]');
 const artwork = document.querySelector('[data-artwork]');
 const feature = document.querySelector('[data-feature]');
-const title = feature.querySelector('[data-title]');
-const metadata = feature.querySelector('[data-metadata]');
+const featureText = feature.querySelector('[data-feature-text]');
+const featureCopy = feature.querySelector('[data-feature-copy]');
 const play = feature.querySelector('[data-play]');
 const save = feature.querySelector('[data-save]');
 const empty = document.querySelector('[data-cinema-empty]');
@@ -13,6 +13,7 @@ const playback = document.querySelector('[data-playback]');
 const video = playback.querySelector('video');
 const playbackError = playback.querySelector('[data-playback-error]');
 const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
+const featureFadeDuration = 260;
 const dateFormatter = new Intl.DateTimeFormat('en-US', { dateStyle: 'medium', timeZone: 'UTC' });
 
 let results = scenes.filter(scene => !scene.hidden);
@@ -74,25 +75,17 @@ function updateArtwork(container, src) {
   image.src = src;
   container.append(image);
   if (previous && !reduceMotion.matches) {
-    const fade = image.animate([{ opacity: 0 }, { opacity: 1 }], 260);
+    const fade = image.animate([{ opacity: 0 }, { opacity: 1 }], featureFadeDuration);
     fade.onfinish = () => previous.remove();
   } else {
     previous?.remove();
   }
 }
 
-function renderFeatured(keepBackdrop = false) {
-  feature.hidden = !featured;
-  empty.hidden = Boolean(featured);
-  if (!featured) {
-    if (!keepBackdrop) {
-      artwork.replaceChildren();
-      ambient.replaceChildren();
-    }
-    return;
-  }
-
-  title.textContent = featured.title;
+function updateFeatureText() {
+  const copy = featureCopy.content.firstElementChild.cloneNode(true);
+  copy.querySelector('h1').textContent = featured.title;
+  const metadata = copy.querySelector('ul');
   const release = dateFormatter.format(new Date(featured.releaseDate));
   const values = [featured.studio, featured.performers.join(', '), release, formatDuration(featured.duration)];
   metadata.replaceChildren(...values.map(value => {
@@ -100,11 +93,36 @@ function renderFeatured(keepBackdrop = false) {
     item.textContent = value;
     return item;
   }));
+  const previous = featureText.lastElementChild;
+  featureText.replaceChildren(copy);
+  if (previous && !reduceMotion.matches) {
+    previous.classList.add('feature-text-outgoing');
+    previous.querySelector('[data-title]').removeAttribute('data-title');
+    previous.setAttribute('aria-hidden', 'true');
+    featureText.prepend(previous);
+    const fade = previous.animate([{ opacity: 1 }, { opacity: 0 }], featureFadeDuration);
+    copy.animate([{ opacity: 0 }, { opacity: 1 }], featureFadeDuration);
+    fade.onfinish = () => previous.remove();
+  }
+}
+
+function renderFeatured(keepBackdrop = false) {
+  feature.hidden = !featured;
+  empty.hidden = Boolean(featured);
+  if (!featured) {
+    featureText.replaceChildren();
+    if (!keepBackdrop) {
+      artwork.replaceChildren();
+      ambient.replaceChildren();
+    }
+    return;
+  }
+
+  updateFeatureText();
   play.hidden = !featured.playbackSrc;
   updateSaveButton();
   updateArtwork(artwork, featured.artwork);
   updateArtwork(ambient, featured.artwork);
-  if (!reduceMotion.matches) feature.animate([{ opacity: 0.3 }, { opacity: 1 }], 260);
 }
 
 export function openPlayback(scene) {
@@ -125,7 +143,6 @@ playback.addEventListener('close', () => {
   video.pause();
   video.removeAttribute('src');
   video.load();
-  notify('playbackend', {});
 });
 video.addEventListener('error', () => { playbackError.hidden = false; });
 play.innerHTML = icon('play') + 'Play';

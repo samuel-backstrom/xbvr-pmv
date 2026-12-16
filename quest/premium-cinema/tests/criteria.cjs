@@ -14,6 +14,16 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
 
     await search.click({ timeout: 2000 });
     const query = page.getByRole('searchbox', { name: 'Search scenes' });
+    const searchPanel = page.getByRole('region', { name: 'Search', exact: true });
+    const scenes = dock.getByRole('button', { name: 'Scenes', exact: true });
+    await scenes.hover();
+    const scenesLabel = await scenes.getByText('Scenes', { exact: true }).elementHandle();
+    await page.waitForFunction(label => getComputedStyle(label).opacity === '1', scenesLabel, { timeout: 1000 });
+    const dockBounds = await dock.boundingBox();
+    const panelBounds = await searchPanel.boundingBox();
+    assert(panelBounds.x >= dockBounds.x + dockBounds.width);
+    await query.hover();
+    await page.waitForFunction(label => getComputedStyle(label).opacity === '0', scenesLabel, { timeout: 1000 });
     await query.fill('Quiet Hours');
     assert.equal(await firstTitle(), 'Prism Motion Study · Quiet Hours');
     assert.equal(await cards.count(), 12);
@@ -97,6 +107,9 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
     assert.equal(await firstTitle(), 'Dock Lights · Night Study');
     await page.getByRole('button', { name: 'Close sort' }).click();
     assert.equal(await firstTitle(), 'Dock Lights · Night Study');
+    for (const criterion of ['Search: Night Study', 'Studio: Northbank Studio', 'Sort: Title A–Z']) {
+      assert(await page.getByText(criterion, { exact: true }).isVisible(), criterion);
+    }
 
     const filteredScene = 'Dock Lights · Night Study';
     await gallery.getByRole('button', { name: 'Select ' + filteredScene, exact: true }).click();

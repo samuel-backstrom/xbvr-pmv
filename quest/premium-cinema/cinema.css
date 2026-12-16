@@ -7,6 +7,7 @@
 
 :root {
   color-scheme: dark;
+  scrollbar-gutter: stable;
   --background: #030304;
   --ink: #fff3dc;
   --muted: #d3c7b4;
@@ -19,6 +20,8 @@
   background: var(--background);
   color: var(--ink);
 }
+
+:root:has(:modal) { overflow: hidden; }
 
 *, *::before, *::after { box-sizing: border-box; }
 [hidden] { display: none !important; }
@@ -136,6 +139,14 @@ button:focus-visible, input:focus-visible, select:focus-visible {
   transform: translate(calc(var(--pointer-x) * 3px), calc(var(--pointer-y) * 3px));
 }
 
+.feature-text { position: relative; }
+.feature-text-outgoing {
+  position: absolute;
+  inset-inline: 0;
+  inset-block-end: 0;
+  pointer-events: none;
+}
+
 .feature h1 {
   margin: 0;
   font-size: clamp(1.72rem, 3.1vw, 2.7rem);
@@ -189,6 +200,7 @@ button:focus-visible, input:focus-visible, select:focus-visible {
 .playback {
   width: min(860px, 91vw);
   max-height: 90vh;
+  overscroll-behavior: contain;
   padding: clamp(16px, 3vw, 26px);
   color: var(--ink);
   background: #131013;

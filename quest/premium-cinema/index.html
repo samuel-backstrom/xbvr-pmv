@@ -22,8 +22,13 @@
         <div class="screen-art" aria-hidden="true" data-artwork></div>
       </div>
       <div class="feature" data-feature>
-        <h1 data-title></h1>
-        <ul class="metadata" aria-label="Scene metadata" data-metadata></ul>
+        <div class="feature-text" data-feature-text></div>
+        <template data-feature-copy>
+          <div>
+            <h1 data-title></h1>
+            <ul class="metadata" aria-label="Scene metadata"></ul>
+          </div>
+        </template>
         <div class="feature-actions">
           <button type="button" class="button button-primary" data-play>Play</button>
           <button type="button" class="button" aria-pressed="false" data-save>Watch Later</button>
@@ -34,6 +39,7 @@
         <button type="button" class="button" data-criteria-reset hidden>Reset search and filters</button>
       </div>
     </section>
+    <ul class="criteria-summary" aria-label="Active criteria" data-criteria-summary hidden></ul>
     <section class="filmstrip" aria-label="Filmstrip" data-filmstrip>
       <button type="button" class="button filmstrip-step" aria-label="Previous scenes" data-filmstrip-previous></button>
       <div class="filmstrip-track"></div>

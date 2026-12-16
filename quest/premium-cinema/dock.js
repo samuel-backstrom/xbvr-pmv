@@ -1,6 +1,6 @@
 import { isSaved, setFeaturedScene, setResults } from './cinema.js';
 import { icon } from './icons.js';
-import { scenes } from './scenes.js';
+import { isInProgress, scenes } from './scenes.js';
 import { createSceneCriteria } from './scene-criteria.js';
 
 const destinations = {
@@ -13,7 +13,7 @@ const destinations = {
   'continue-watching': {
     label: 'Continue Watching',
     icon: 'progress',
-    includes: scene => !scene.hidden && !scene.watched && scene.progress > 0 && scene.progress < scene.duration,
+    includes: scene => !scene.hidden && isInProgress(scene),
     emptyMessage: 'Start watching a scene to find it here.',
   },
   'watch-later': {
@@ -34,16 +34,8 @@ const dock = document.querySelector('[data-dock]');
 let destination = 'scenes';
 const buttons = new Map();
 
-export function getDestination() {
-  return destination;
-}
-
-export function getDestinationScenes() {
-  return scenes.filter(destinations[destination].includes);
-}
-
 function showDestination() {
-  const source = getDestinationScenes();
+  const source = scenes.filter(destinations[destination].includes);
   const next = destination === 'scenes' ? criteria.apply(source) : source;
   const noMatches = destination === 'scenes' && criteria.isNarrowed() && next.length === 0;
   setResults(next, {
@@ -61,7 +53,6 @@ function selectDestination(next) {
   buttons.get(destination).setAttribute('aria-current', 'true');
   criteria.setVisible(destination === 'scenes');
   showDestination();
-  document.dispatchEvent(new CustomEvent('cinema:destination', { detail: { destination } }));
 }
 
 for (const [id, entry] of Object.entries(destinations)) {

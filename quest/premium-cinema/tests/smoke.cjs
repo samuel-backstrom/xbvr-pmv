@@ -30,8 +30,28 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
     const dialog = page.getByRole('dialog', { name: 'Prism Motion Study' });
     assert(await dialog.isVisible());
     await page.waitForFunction(() => document.querySelector('dialog video')?.currentTime > 0);
+    const position = await page.evaluate(() => scrollY);
+    await page.mouse.move(1320, 800);
+    await page.mouse.wheel(0, 900);
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     await dialog.getByRole('button', { name: 'Close playback' }).click();
+    assert.equal(await page.evaluate(() => scrollY), position);
     assert(await heading.isVisible());
+    const filmstrip = page.getByRole('region', { name: 'Filmstrip' });
+    await filmstrip.getByRole('article', { name: 'Paper Observatory', exact: true }).hover();
+    await page.waitForFunction(() => {
+      const headings = [...document.querySelectorAll('main h1')];
+      const [previous, incoming] = headings;
+      const titles = headings.map(heading => heading.textContent);
+      return titles.join(' / ') === 'Prism Motion Study / Paper Observatory' &&
+        previous.parentElement.textContent.includes('Quasarvine Studio') &&
+        incoming.parentElement.textContent.includes('Cloudfen Studio') &&
+        [previous, incoming].every(heading => {
+          const opacity = Number(getComputedStyle(heading.parentElement).opacity);
+          return opacity > 0 && opacity < 1;
+        });
+    }, null, { timeout: 2000 });
+    await feature.getByText('Prism Motion Study', { exact: true }).waitFor({ state: 'detached' });
     assert.deepEqual(remoteRequests, []);
     assert.deepEqual(errors, []);
   } finally {

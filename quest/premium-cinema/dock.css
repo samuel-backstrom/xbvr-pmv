@@ -1,9 +1,11 @@
 .destination-dock {
   --dock-width: 56px;
+  --dock-expanded-width: min(198px, 48vw);
+  --dock-inset: clamp(8px, 1.15vw, 22px);
   position: fixed;
   z-index: 4;
   inset-block-start: max(12px, calc(min(36vh, 360px) - 100px));
-  inset-inline-start: clamp(8px, 1.15vw, 22px);
+  inset-inline-start: var(--dock-inset);
   display: grid;
   gap: 5px;
   inline-size: var(--dock-width);
@@ -15,8 +17,8 @@
   transition: inline-size .22s ease;
 }
 
-.destination-dock:is(:hover, :has(:focus-visible)) {
-  inline-size: 198px;
+.destination-dock:is(:hover:not(:has(.criteria-panel:hover)), :has(.dock-button:focus-visible)) {
+  inline-size: var(--dock-expanded-width);
 }
 
 .dock-button {
@@ -59,7 +61,7 @@
   transition: opacity .12s ease;
 }
 
-.destination-dock:is(:hover, :has(:focus-visible)) .dock-label {
+.destination-dock:is(:hover:not(:has(.criteria-panel:hover)), :has(.dock-button:focus-visible)) .dock-label {
   opacity: 1;
   transition-delay: .08s;
 }
@@ -91,10 +93,11 @@
 .criteria-panel {
   position: fixed;
   inset-block-start: max(12px, calc(min(36vh, 360px) - 100px));
-  inset-inline-start: calc(clamp(8px, 1.15vw, 22px) + 66px);
+  inset-inline-start: calc(var(--dock-inset) + var(--dock-expanded-width) + 10px);
+  inset-inline-end: var(--dock-inset);
   display: grid;
   gap: 12px;
-  width: min(310px, calc(100vw - 90px));
+  max-inline-size: 310px;
   max-height: min(560px, max(260px, 65vh));
   overflow: auto;
   padding: 16px;
@@ -102,14 +105,6 @@
   border-radius: 16px;
   background: #151211fa;
   box-shadow: 0 12px 30px #0008;
-}
-
-.destination-dock:has(.criteria-panel:not([hidden])) {
-  inline-size: var(--dock-width);
-}
-
-.destination-dock:has(.criteria-panel:not([hidden])) .dock-label {
-  opacity: 0;
 }
 
 .criteria-panel header {
@@ -157,6 +152,27 @@
   .destination-dock { overflow-y: auto; }
 }
 
+.criteria-summary {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+  margin: 14px 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: .82rem;
+}
+
+.criteria-summary li {
+  max-inline-size: 100%;
+  padding: 3px 10px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--accent);
+  overflow-wrap: anywhere;
+}
+
 .criteria-field {
   display: grid;
   gap: 4px;
@@ -165,6 +181,7 @@
 }
 
 .criteria-field select {
+  min-inline-size: 0;
   min-height: 36px;
   padding: 5px 8px;
   border: 1px solid var(--line);
